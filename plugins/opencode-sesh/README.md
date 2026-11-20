@@ -4,7 +4,7 @@ For a prebuilt fork binary plus this plugin, start with
 [the fork setup guide](../../FORK_SETUP.md). Source-checkout development/setup is
 described below.
 
-CLI-only plugin for `sesh picker --tree`. Requires OpenCode **2.0.26** or later
+CLI-only plugin for `sesh picker --tree`. Targets OpenCode **2.3.2**
 with compatible public CLI APIs, tmux, and focus events enabled:
 
 ```tmux
@@ -42,7 +42,9 @@ permission contents or errors are copied into records. Owner-specific files
 prevent a reloading instance from deleting its replacement's status.
 
 - Idle: no execution/completion; interrupted work returns here.
-- Working: execution underway, including retries.
+- Working: execution underway, including retries, child/grandchild execution
+  chains, pending subagent reports and the parent's follow-up response. Only the
+  displayed session's subtree counts; ancestors and siblings do not block.
 - Needs attention: permission, form/question, or failed execution. Focus does
   not dismiss failure; the next execution does.
 - Finished · unread/read: successful outcome and whether it was viewed.
@@ -60,6 +62,18 @@ pending requests, and late responses cannot publish or acknowledge completion.
 Unknown focus does not count as viewed. A successful
 completion is recovered from V2's explicit outcome and idle revision after
 reconnect; acknowledgement is persisted in CLI plugin storage.
+
+Independent background shell/image/Code Mode jobs are not part of this completion
+barrier. Their owning session still counts when actively executing. Child/report
+inventories are read before coordinator activity so report handoff cannot appear
+as a completed chain. Unknown ancestry or request failures leave the record
+unavailable rather than guessing success. Attention still uses the existing
+conversation-family permission/form view.
+
+State is staged while persistence waits. Acknowledgement checks current
+activity/route/focus inside the storage updater after acquiring its lock. Changes
+before that point cannot mark a result read; later changes discard stale local
+state/publication without undoing an acknowledgement that was valid when committed.
 
 This targets local OpenCode terminals inside local tmux. A remote OpenCode
 service is accessed through the terminal's configured client; remote tmux and

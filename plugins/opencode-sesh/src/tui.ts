@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { filename, pickerOpen, removeOwned, stateDirectory, visibleClient, writeSnapshot } from "./bridge"
 import { initialState, reconcile, reduce, status, type ConversationState } from "./state"
-import { observeDisplayed } from "./observe"
+import { commitDisplayed, observeDisplayed } from "./observe"
+import { observeWork } from "./work"
 
 async function tmux(socket: string, args: string[]): Promise<string> {
   const child = Bun.spawn(["tmux", "-S", socket, ...args], { stdout: "pipe", stderr: "pipe" })
@@ -36,24 +37,43 @@ export default Plugin.define({
     let pending = false
     let task: Promise<void> = Promise.resolve()
     const lifetime = new AbortController()
+    let revision = 0
+    let previousRoute: string | undefined
+    const displayed = () => {
+      const route = context.ui.router.current()
+      const id = route.type === "session" ? route.sessionID : undefined
+      if (id !== previousRoute) { previousRoute = id; revision++ }
+      return id
+    }
 
-    const focus = () => { terminalFocused = true; schedule() }
-    const blur = () => { terminalFocused = false; schedule() }
+    const focus = () => { terminalFocused = true; revision++; schedule() }
+    const blur = () => { terminalFocused = false; revision++; schedule() }
     context.renderer.on("focus", focus)
     context.renderer.on("blur", blur)
 
     async function refresh(): Promise<void> {
-      const route = context.ui.router.current()
-      if (route.type !== "session") { await removeOwned(path, owner); return }
-      const conversation = route.sessionID
-      const observation = await observeDisplayed(conversation, () => {
-        const current = context.ui.router.current()
-        return !closed && current.type === "session" ? current.sessionID : undefined
-      }, async signal => {
-        const [info, active] = await Promise.all([
-          context.client.session.get({ sessionID: conversation }, { signal }),
-          context.client.session.active({ signal }),
-        ])
+      const conversation = displayed()
+      if (!conversation) { await removeOwned(path, owner); return }
+      const observedRevision = revision
+      const valid = () => !closed && displayed() === conversation && revision === observedRevision
+      const observation = await observeDisplayed(conversation, displayed, async signal => {
+        const running = await observeWork(conversation, {
+          session: (sessionID, signal) => context.client.session.get({ sessionID }, { signal }),
+          async children(parentID, cursor, signal) {
+            const page = await context.client.session.list({ parentID, limit: 100, cursor }, { signal })
+            return { ids: page.data.map(info => info.id), next: page.cursor.next ?? undefined }
+          },
+          async active(signal) { return Object.keys(await context.client.session.active({ signal })) },
+          async subagentJobsPending(sessionID, signal) {
+            const jobs = await context.client.experimental.job.list({ sessionID, descendants: true, kind: "subagent" }, { signal })
+            return jobs.length > 0
+          },
+          async subagentReportsPending(sessionID, signal) {
+            const inbox = await context.client.session.inbox.list({ sessionID }, { signal })
+            return inbox.some(item => item.type === "synthetic" && item.payload.metadata?.source === "subagent")
+          },
+        }, signal)
+        const info = await context.client.session.get({ sessionID: conversation }, { signal })
         signal.throwIfAborted()
         const ids = [...new Set([conversation, ...context.data.session.family(conversation)])]
         await Promise.all(ids.map(async sessionID => {
@@ -66,20 +86,27 @@ export default Plugin.define({
           tmux(socket, ["list-clients", "-F", "#{pane_id}\t#{client_flags}"]),
           pickerOpen(directory, server, Date.now()),
         ])
-        return { title: info.title ?? conversation, agent: info.agent ?? "", directory: info.location.directory, running: active[conversation] !== undefined, outcome: info.outcome, idle: info.time.idle, visible: terminalFocused !== false && visibleClient(clients, paneID, popup), attention: permission ? "permission" : question ? "question" : undefined }
-      }, { signal: lifetime.signal })
-      if (!observation) return
+        return { title: info.title ?? conversation, agent: info.agent ?? "", directory: info.location.directory, running, outcome: info.outcome, idle: info.time.idle, visible: terminalFocused !== false && visibleClient(clients, paneID, popup), attention: permission ? "permission" : question ? "question" : undefined }
+      }, { signal: lifetime.signal, valid })
+      if (!observation) { if (!valid()) schedule(); return }
       let state = states.get(conversation) ?? initialState()
       state = reduce(state, { type: "visible", visible: observation.visible })
       state = reduce(state, { type: "attention", reason: observation.attention })
       state = reconcile(state, observation, saved.acknowledged[conversation])
-      states.set(conversation, state)
       const published = status(state)
-      if (published.kind === "finished" && published.read && saved.acknowledged[conversation] !== published.execution) {
-        await save(draft => { draft.acknowledged[conversation] = published.execution })
-      }
-      const final = context.ui.router.current()
-      if (!closed && final.type === "session" && final.sessionID === conversation) await writeSnapshot(path, { version: 1, server, pane: paneID, owner, conversation, title: observation.title, agent: observation.agent, directory: observation.directory, heartbeat: Date.now(), status: published })
+      const committed = await commitDisplayed({
+        valid,
+        async acknowledge(isCurrent) {
+          if (published.kind === "finished" && published.read && saved.acknowledged[conversation] !== published.execution) {
+            await save(draft => { if (isCurrent()) draft.acknowledged[conversation] = published.execution })
+          }
+        },
+        commit() { states.set(conversation, state) },
+        async publish() {
+          await writeSnapshot(path, { version: 1, server, pane: paneID, owner, conversation, title: observation.title, agent: observation.agent, directory: observation.directory, heartbeat: Date.now(), status: published })
+        },
+      })
+      if (!committed) schedule()
     }
 
     function schedule(): void {
@@ -95,12 +122,18 @@ export default Plugin.define({
     }
 
     const stop = context.data.listen(({ details }) => {
-      if (details.type.startsWith("session.execution.") || details.type.startsWith("permission.") || details.type.startsWith("form.")) schedule()
+      if (details.type.startsWith("session.execution.") || details.type.startsWith("session.inbox.") ||
+          details.type === "session.created" || details.type === "session.deleted" ||
+          details.type.startsWith("permission.") || details.type.startsWith("form.")) {
+        revision++
+        schedule()
+      }
     })
     const timer = setInterval(schedule, 1000)
     schedule()
     return async () => {
       closed = true
+      revision++
       lifetime.abort()
       clearInterval(timer)
       stop()

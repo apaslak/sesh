@@ -51,3 +51,28 @@ test("acknowledging an old completion cannot mark a new completion read", () => 
   const old = reconcile(initialState(), { running: false, outcome: "succeeded", idle: 123 }, "idle:123")
   expect(status(reconcile(old, { running: false, outcome: "succeeded", idle: 124 }, "idle:123"))).toEqual({ kind: "finished", execution: "idle:124", read: false })
 })
+
+test("old root success stays working through child chains and final parent follow-up", () => {
+  const old = reconcile(initialState(), { running: false, outcome: "succeeded", idle: 1 }, "idle:1")
+  const child = reconcile(old, { running: true, outcome: "succeeded", idle: 1 }, "idle:1")
+  expect(status(child)).toEqual({ kind: "working", execution: "running" })
+  const followup = reconcile(child, { running: true, outcome: "succeeded", idle: 1 }, "idle:1")
+  expect(status(followup)).toEqual({ kind: "working", execution: "running" })
+  expect(status(reconcile(followup, { running: false, outcome: "succeeded", idle: 2 }, "idle:1")))
+    .toEqual({ kind: "finished", execution: "idle:2", read: false })
+})
+
+test("viewing during child work cannot acknowledge a later hidden completion", () => {
+  let state = reconcile(initialState(), { running: true }, undefined)
+  state = reduce(state, { type: "visible", visible: true })
+  state = reduce(state, { type: "visible", visible: false })
+  expect(status(reconcile(state, { running: false, outcome: "succeeded", idle: 2 }, undefined)))
+    .toEqual({ kind: "finished", execution: "idle:2", read: false })
+})
+
+test.each(["permission", "question"])("%s overrides child work and clears back to working", reason => {
+  const working = reconcile(initialState(), { running: true, outcome: "succeeded", idle: 1 }, undefined)
+  const attention = reduce(working, { type: "attention", reason })
+  expect(status(attention)).toEqual({ kind: "attention", reason })
+  expect(status(reduce(attention, { type: "attention", reason: undefined }))).toEqual({ kind: "working", execution: "running" })
+})
