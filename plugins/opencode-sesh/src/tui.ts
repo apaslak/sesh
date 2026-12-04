@@ -1,34 +1,23 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
-import { filename, pickerOpen, removeOwned, stateDirectory, visibleClient, writeSnapshot } from "./bridge"
+import { filename, removeOwned, stateDirectory, writeSnapshot } from "./bridge"
 import { initialState, reconcile, reduce, status, type ConversationState } from "./state"
 import { commitDisplayed, observeDisplayed } from "./observe"
 import { observeWork } from "./work"
-
-async function tmux(socket: string, args: string[]): Promise<string> {
-  const child = Bun.spawn(["tmux", "-S", socket, ...args], { stdout: "pipe", stderr: "pipe" })
-  const [text, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
-  if (code !== 0) throw new Error("tmux observation failed")
-  return text.trimEnd()
-}
+import { createTerminalBridge } from "./terminal"
 
 /** CLI-only bridge: the shared server cannot identify the terminal's tmux pane. */
 export default Plugin.define({
   id: "sesh.tmux-status",
   async setup(context) {
-    const environment = process.env.TMUX
-    const pane = process.env.TMUX_PANE
-    if (!environment || !pane || !/^%\d+$/.test(pane)) return
-    const paneID = pane
-    const lastComma = environment.lastIndexOf(",")
-    const pidComma = environment.lastIndexOf(",", lastComma - 1)
-    if (pidComma < 0) return
-    const socket = environment.slice(0, pidComma)
-    const server = await tmux(socket, ["display-message", "-p", "-t", pane, "#{socket_path}:#{pid}"])
+    const bridge = await createTerminalBridge(process.env)
+    if (!bridge) return
+    const terminal = bridge
+    const { server, pane: paneID } = terminal
     const directory = stateDirectory()
     const owner = randomUUID()
-    const path = join(directory, filename(server, pane) + "-" + owner)
+    const path = join(directory, filename(server, paneID) + "-" + owner)
     const states = new Map<string, ConversationState>()
     const [saved, save] = context.storage.store<{ acknowledged: Record<string, string> }>("acknowledged", { initial: { acknowledged: {} } })
     let closed = false
@@ -82,11 +71,8 @@ export default Plugin.define({
         signal.throwIfAborted()
         const permission = ids.some(id => (context.data.session.permission.list(id)?.length ?? 0) > 0)
         const question = ids.some(id => (context.data.session.form.list(id, context.location)?.length ?? 0) > 0)
-        const [clients, popup] = await Promise.all([
-          tmux(socket, ["list-clients", "-F", "#{pane_id}\t#{client_flags}"]),
-          pickerOpen(directory, server, Date.now()),
-        ])
-        return { title: info.title ?? conversation, agent: info.agent ?? "", directory: info.location.directory, running, outcome: info.outcome, idle: info.time.idle, visible: terminalFocused !== false && visibleClient(clients, paneID, popup), attention: permission ? "permission" : question ? "question" : undefined }
+        const visible = await terminal.visible(terminalFocused, signal)
+        return { title: info.title ?? conversation, agent: info.agent ?? "", directory: info.location.directory, running, outcome: info.outcome, idle: info.time.idle, visible, attention: permission ? "permission" : question ? "question" : undefined }
       }, { signal: lifetime.signal, valid })
       if (!observation) { if (!valid()) schedule(); return }
       let state = states.get(conversation) ?? initialState()

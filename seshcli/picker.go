@@ -1,6 +1,8 @@
 package seshcli
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 
 	"github.com/joshmedeski/sesh/v2/lister"
@@ -14,6 +16,12 @@ func NewPickerCommand(base *BaseDeps) *cobra.Command {
 		Aliases: []string{"pick", "pk"},
 		Short:   "Interactive session picker",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if useRex, _ := cmd.Flags().GetBool("rex"); useRex {
+				if tree, _ := cmd.Flags().GetBool("tree"); tree {
+					return fmt.Errorf("cannot combine --rex and --tree")
+				}
+				return runRexPicker(cmd, base)
+			}
 			deps, err := buildDeps(cmd, base)
 			if err != nil {
 				return err
@@ -119,6 +127,14 @@ func NewPickerCommand(base *BaseDeps) *cobra.Command {
 	cmd.Flags().Bool("preview", false, "show a preview of the highlighted session beside the list")
 	cmd.Flags().Bool("no-preview", false, "hide the preview pane")
 	cmd.Flags().Bool("tree", false, "live tmux session/window/pane tree with OpenCode status")
+	cmd.Flags().Bool("rex", false, "live Rex sessions and OpenCode conversations")
+	cmd.Flags().String("client", "", "originating Rex app ID")
+	cmd.Flags().String("origin", "", "originating Rex pane ID")
+	cmd.Flags().String("rex-binary", "", "absolute path to the Rex CLI")
+	cmd.Flags().String("rex-server", "", "local Rex server endpoint")
+	cmd.Flags().Bool("launch", false, "open the Rex picker in a floating terminal")
+	cmd.Flags().String("startup-lease", "", "internal launcher readiness lease")
+	_ = cmd.Flags().MarkHidden("startup-lease")
 
 	return cmd
 }

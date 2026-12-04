@@ -25,6 +25,85 @@ func treeFixture() TreeData {
 	}}, Statuses: map[string]agentstatus.Snapshot{"%2": {Conversation: "ses_1", Title: "Review payments", Directory: "/conversation/project", Status: agentstatus.Working{Execution: "1"}}}}
 }
 
+func TestRexTreeKeepsOnlyLiveAndFindSources(t *testing.T) {
+	m := NewTreeModelWithOptions(nil, "", TreeOptions{Label: "Rex", LiveSourceLabel: "rex", FindOnly: true})
+	m.accept(treeFixture())
+	view := ansi.Strip(m.View().Content)
+	require.Contains(t, view, "Rex")
+	require.Contains(t, view, "^t rex")
+	require.NotContains(t, view, "^a all")
+	require.NotContains(t, view, "^g configs")
+	require.NotContains(t, view, "^x zoxide")
+	for _, key := range []rune{'a', 'g', 'x'} {
+		m = updateTree(t, m, tea.KeyPressMsg{Code: key, Mod: tea.ModCtrl})
+		require.Equal(t, TreeTmux, m.source)
+	}
+	m.input.SetValue("payments")
+	m.filter("")
+	m = updateTree(t, m, tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
+	require.Equal(t, TreeFind, m.source)
+	m = updateTree(t, m, tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl})
+	require.Equal(t, TreeTmux, m.source)
+	require.Equal(t, "payments", m.input.Value())
+}
+
+func TestTreeDefaultEnterUsesHighestPriorityAgent(t *testing.T) {
+	data := treeFixture()
+	data.Statuses["%3"] = agentstatus.Snapshot{Conversation: "done", Title: "Ready", Status: agentstatus.Finished{Execution: "2"}}
+	m := NewTreeModel(nil, "")
+	m.accept(data)
+	m = updateTree(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	chosen, ok := m.Chosen()
+	require.True(t, ok)
+	require.Equal(t, TreeTmuxSelection{Target: tmux.PaneTarget{Session: "$1", Window: "@1", Pane: "%3"}}, chosen)
+}
+
+func TestRexSelectionFailureStaysVisibleUntilDismissed(t *testing.T) {
+	m := NewTreeModelWithOptions(nil, "", TreeOptions{
+		Label: "Rex", LiveSourceLabel: "rex", FindOnly: true,
+		Open: func(TreeSelection) error { return errors.New("Remote Control refused") },
+	})
+	m.accept(treeFixture())
+	next, open := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.NotNil(t, open)
+	switch value := next.(type) {
+	case TreeModel:
+		m = value
+	default:
+		t.Fatal("unexpected model")
+	}
+	m = updateTree(t, m, open())
+	_, picked := m.Chosen()
+	require.False(t, picked)
+	require.Contains(t, ansi.Strip(m.View().Content), "Remote Control refused")
+	m = updateTree(t, m, treeLoaded{data: treeFixture()})
+	require.Contains(t, ansi.Strip(m.View().Content), "Remote Control refused")
+	m = updateTree(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.NotContains(t, ansi.Strip(m.View().Content), "Remote Control refused")
+	_, picked = m.Chosen()
+	require.False(t, picked, "dismissing an error must not silently retry a changed selection")
+}
+
+func TestRexSelectionClosesOnlyAfterSuccessfulOperation(t *testing.T) {
+	calls := 0
+	m := NewTreeModelWithOptions(nil, "", TreeOptions{Open: func(TreeSelection) error { calls++; return nil }})
+	m.accept(treeFixture())
+	next, open := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.NotNil(t, open)
+	switch value := next.(type) {
+	case TreeModel:
+		m = value
+	}
+	_, picked := m.Chosen()
+	require.False(t, picked)
+	m = updateTree(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
+	require.False(t, m.quit, "in-flight navigation must not outlive a dismissed UI")
+	m = updateTree(t, m, open())
+	_, picked = m.Chosen()
+	require.True(t, picked)
+	require.Equal(t, 1, calls)
+}
+
 func updateTree(t *testing.T, m TreeModel, msg tea.Msg) TreeModel {
 	t.Helper()
 	result, _ := m.Update(msg)

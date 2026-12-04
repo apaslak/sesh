@@ -6,41 +6,22 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joshmedeski/sesh/v2/sessiontree"
 	"github.com/joshmedeski/sesh/v2/shell"
 )
 
 // TreeTarget keeps navigation independent of mutable names and window indices.
 // Session ancestry is retained because windows may be linked into many sessions.
-type TreeTarget interface{ treeTarget() string }
-
-type SessionTarget struct{ Session string }
-type WindowTarget struct{ Session, Window string }
-type PaneTarget struct{ Session, Window, Pane string }
-
-func (t SessionTarget) treeTarget() string { return t.Session + ":" }
-func (t WindowTarget) treeTarget() string  { return t.Session + ":" + t.Window }
-func (t PaneTarget) treeTarget() string    { return t.Session + ":" + t.Window + "." + t.Pane }
+type TreeTarget = sessiontree.Target
+type SessionTarget = sessiontree.SessionTarget
+type WindowTarget = sessiontree.WindowTarget
+type PaneTarget = sessiontree.PaneTarget
 
 // TreeSnapshot is a live server-wide inventory, including linked window branches.
-type TreeSnapshot struct {
-	Server   string
-	Sessions []TreeSession
-}
-type TreeSession struct {
-	ID, Name string
-	Windows  []TreeWindow
-}
-type TreeWindow struct {
-	ID, Name string
-	Index    int
-	Active   bool
-	Panes    []TreePane
-}
-type TreePane struct {
-	ID, Command, Path, Title string
-	Index                    int
-	Active                   bool
-}
+type TreeSnapshot = sessiontree.Snapshot
+type TreeSession = sessiontree.Session
+type TreeWindow = sessiontree.Window
+type TreePane = sessiontree.Pane
 
 // TreeBackend provides live topology and exact navigation without changing the
 // legacy current-session pane API.
@@ -148,7 +129,17 @@ func (b *TreeBackend) Focus(client string, target TreeTarget) error {
 	if target == nil {
 		return fmt.Errorf("missing tmux target")
 	}
-	name := target.treeTarget()
+	var name string
+	switch target := target.(type) {
+	case SessionTarget:
+		name = target.Session + ":"
+	case WindowTarget:
+		name = target.Session + ":" + target.Window
+	case PaneTarget:
+		name = target.Session + ":" + target.Window + "." + target.Pane
+	default:
+		return fmt.Errorf("unsupported tmux target")
+	}
 	if _, err := b.sh.Cmd(b.bin, "display-message", "-p", "-t", name, "#{session_id}"); err != nil {
 		return fmt.Errorf("tmux target disappeared: %w", err)
 	}

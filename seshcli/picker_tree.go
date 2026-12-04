@@ -115,7 +115,11 @@ func treeFetch(deps *Deps, backend *tmux.TreeBackend, reader *agentstatus.Reader
 }
 
 func treeFind(sh shell.Shell, home string) (model.SeshSessions, error) {
-	paths, err := sh.ListCmd("fd", "-H", "-d", "2", "-t", "d", "-E", ".Trash", ".", home)
+	return treeFindBinary(sh, "fd", home)
+}
+
+func treeFindBinary(sh shell.Shell, binary, home string) (model.SeshSessions, error) {
+	paths, err := sh.ListCmd(binary, "-H", "-d", "2", "-t", "d", "-E", ".Trash", ".", home)
 	if err != nil {
 		return model.SeshSessions{}, fmt.Errorf("directory search requires fd: %w", err)
 	}

@@ -10,12 +10,18 @@ import (
 // StartPicker holds a renewable visibility lease. It prevents the CLI bridge
 // acknowledging responses covered by the tmux picker popup. Close is idempotent.
 func StartPicker(directory, server string) (func(), error) {
+	_, close, err := StartPickerWithPath(directory, server)
+	return close, err
+}
+
+// StartPickerWithPath exposes the owned lease for a launcher-to-picker readiness handshake.
+func StartPickerWithPath(directory, server string) (string, func(), error) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	file, err := os.CreateTemp(directory, "picker-"+Filename(server, "")+"-")
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	path := file.Name()
 	file.Close()
@@ -42,7 +48,7 @@ func StartPicker(directory, server string) (func(), error) {
 	}
 	if err := write(); err != nil {
 		os.Remove(path)
-		return nil, err
+		return "", nil, err
 	}
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -59,5 +65,5 @@ func StartPicker(directory, server string) (func(), error) {
 		}
 	}()
 	var once sync.Once
-	return func() { once.Do(func() { close(stop); <-done; _ = os.Remove(path) }) }, nil
+	return path, func() { once.Do(func() { close(stop); <-done; _ = os.Remove(path) }) }, nil
 }

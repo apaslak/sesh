@@ -12,7 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/joshmedeski/sesh/v2/agentstatus"
 	"github.com/joshmedeski/sesh/v2/model"
-	"github.com/joshmedeski/sesh/v2/tmux"
+	"github.com/joshmedeski/sesh/v2/sessiontree"
 )
 
 // TreeSource names the existing source shortcuts without overloading delete keys.
@@ -43,7 +43,7 @@ func (s TreeSource) String() string {
 
 // TreeData combines independent live topology and optional agent metadata.
 type TreeData struct {
-	Topology tmux.TreeSnapshot
+	Topology sessiontree.Snapshot
 	Statuses map[string]agentstatus.Snapshot
 	Entries  model.SeshSessions
 }
@@ -51,10 +51,11 @@ type TreeFetchFunc func(TreeSource) (TreeData, error)
 
 // TreeSelection distinguishes a live tmux target from a sesh connection name.
 type TreeSelection interface{ treeSelection() }
-type TreeTmuxSelection struct{ Target tmux.TreeTarget }
+type TreeLiveSelection struct{ Target sessiontree.Target }
+type TreeTmuxSelection = TreeLiveSelection
 type TreeNameSelection struct{ Name string }
 
-func (TreeTmuxSelection) treeSelection() {}
+func (TreeLiveSelection) treeSelection() {}
 func (TreeNameSelection) treeSelection() {}
 
 type treeLoaded struct {
@@ -64,10 +65,23 @@ type treeLoaded struct {
 }
 type treeTick struct{}
 
+type treeOpened struct {
+	selection TreeSelection
+	err       error
+}
+
 // treeListState restores the unified tmux list after visiting another source.
 type treeListState struct {
 	query, key string
 	cursor     int
+}
+
+// TreeOptions changes presentation and available sources without changing ranking.
+type TreeOptions struct {
+	Label, LiveSourceLabel string
+	FindOnly               bool
+	// Open keeps the UI and visibility lease alive until navigation succeeds.
+	Open func(TreeSelection) error
 }
 
 // TreeModel is opt-in; it deliberately does not inherit preview/deletion actions.
@@ -85,16 +99,24 @@ type TreeModel struct {
 	err                   error
 	chosen                TreeSelection
 	quit                  bool
+	options               TreeOptions
+	opening               bool
+	openErr               error
 }
 
 func NewTreeModel(fetch TreeFetchFunc, query string) TreeModel {
+	return NewTreeModelWithOptions(fetch, query, TreeOptions{Label: "Tmux", LiveSourceLabel: "tmux"})
+}
+
+// NewTreeModelWithOptions shares the live agent picker across terminal backends.
+func NewTreeModelWithOptions(fetch TreeFetchFunc, query string, options TreeOptions) TreeModel {
 	input := textinput.New()
 	input.Prompt = "  › "
 	input.Placeholder = "Search conversations, sessions, paths…"
 	input.SetValue(query)
 	input.Focus()
 	home, _ := os.UserHomeDir()
-	return TreeModel{fetch: fetch, source: TreeTmux, input: input, home: home, width: 80, height: 24, loading: fetch != nil}
+	return TreeModel{fetch: fetch, source: TreeTmux, input: input, home: home, width: 80, height: 24, loading: fetch != nil, options: options}
 }
 
 func (m TreeModel) load() tea.Cmd {
@@ -171,14 +193,37 @@ func (m TreeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.loading = m.fetch != nil
 		return m, tea.Batch(m.load(), treeRefresh())
+	case treeOpened:
+		m.opening = false
+		if msg.err != nil {
+			m.openErr = msg.err
+			return m, nil
+		}
+		m.chosen = msg.selection
+		return m, tea.Quit
 	case tea.KeyPressMsg:
 		key := msg.String()
+		if m.opening {
+			return m, nil
+		}
+		if m.openErr != nil && key != "enter" && key != "esc" && key != "ctrl+c" {
+			return m, nil
+		}
 		switch key {
 		case "esc", "ctrl+c":
 			m.quit = true
 			return m, tea.Quit
 		case "enter":
+			if m.openErr != nil {
+				m.openErr = nil
+				return m, nil
+			}
 			if len(m.rows) > 0 {
+				if open := m.options.Open; open != nil {
+					selection := m.rows[m.cursor].selection
+					m.opening = true
+					return m, func() tea.Msg { return treeOpened{selection: selection, err: open(selection)} }
+				}
 				m.chosen = m.rows[m.cursor].selection
 				return m, tea.Quit
 			}
@@ -192,6 +237,9 @@ func (m TreeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+o":
 			return m, nil
 		case "ctrl+a", "ctrl+t", "ctrl+g", "ctrl+x", "ctrl+f":
+			if m.options.FindOnly && key != "ctrl+t" && key != "ctrl+f" {
+				return m, nil
+			}
 			if m.source == TreeTmux {
 				m.saveTmuxState()
 			}
@@ -231,7 +279,14 @@ func (m TreeModel) View() tea.View {
 		view.AltScreen = true
 		return view
 	}
-	header := "Tmux"
+	if m.openErr != nil {
+		content := lipgloss.NewStyle().Width(max(1, m.width-4)).Render(
+			"Could not open:\n\n" + safeTreeText(m.openErr.Error()) + "\n\nEnter returns to the list · Esc cancels")
+		view := tea.NewView(content)
+		view.AltScreen = true
+		return view
+	}
+	header := m.options.Label
 	if m.source != TreeTmux {
 		header = m.source.String()
 	}
@@ -285,7 +340,7 @@ func (m TreeModel) View() tea.View {
 		} else {
 			message := "No matches"
 			if m.input.Value() == "" && m.source == TreeTmux {
-				message = "No tmux sessions"
+				message = "No " + m.options.LiveSourceLabel + " sessions"
 			}
 			resultLines = append(resultLines, ansi.Truncate(message, m.width, "…"))
 		}
@@ -301,8 +356,14 @@ func (m TreeModel) View() tea.View {
 	emphasis := lipgloss.NewStyle().Foreground(lipgloss.Color("#cad3f5"))
 	muted := lipgloss.NewStyle().Foreground(lipgloss.Color("#a5adcb"))
 	footer := "  " + emphasis.Render("Enter open") + muted.Render("  ^a all  ^t tmux  ^g configs  ^x zoxide  ^f find")
+	if m.options.FindOnly {
+		footer = "  " + emphasis.Render("Enter open") + muted.Render("  ^t "+m.options.LiveSourceLabel+"  ^f find")
+	}
 	if m.err != nil {
 		footer = lipgloss.NewStyle().Foreground(lipgloss.Color("#ed8796")).Render("  Refresh failed: " + safeTreeText(m.err.Error()))
+	}
+	if m.opening {
+		footer = "  Opening…"
 	}
 	if m.height >= 2 {
 		lines = append(lines, ansi.Truncate(footer, m.width, "…"))
@@ -313,7 +374,12 @@ func (m TreeModel) View() tea.View {
 }
 
 func PickTree(fetch TreeFetchFunc, query string) (TreeSelection, bool, error) {
-	result, err := tea.NewProgram(NewTreeModel(fetch, query)).Run()
+	return PickTreeWithOptions(fetch, query, TreeOptions{Label: "Tmux", LiveSourceLabel: "tmux"})
+}
+
+// PickTreeWithOptions runs the shared picker with backend-specific source controls.
+func PickTreeWithOptions(fetch TreeFetchFunc, query string, options TreeOptions) (TreeSelection, bool, error) {
+	result, err := tea.NewProgram(NewTreeModelWithOptions(fetch, query, options)).Run()
 	if err != nil {
 		return nil, false, err
 	}

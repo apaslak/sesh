@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/joshmedeski/sesh/v2/agentstatus"
-	"github.com/joshmedeski/sesh/v2/tmux"
+	"github.com/joshmedeski/sesh/v2/sessiontree"
 	"github.com/sahilm/fuzzy"
 )
 
@@ -38,7 +38,7 @@ func buildTreeRows(data TreeData) []treeRow {
 	sessions := []treeRow{}
 	for _, session := range data.Topology.Sessions {
 		if !sessionHasOpenCode(session, data.Statuses) {
-			sessions = append(sessions, treeRow{key: session.ID, label: safeTreeText(session.Name), selection: TreeTmuxSelection{Target: tmux.SessionTarget{Session: session.ID}}})
+			sessions = append(sessions, treeRow{key: session.ID, label: safeTreeText(session.Name), selection: TreeLiveSelection{Target: sessiontree.SessionTarget{Session: session.ID}}})
 			continue
 		}
 		for _, window := range session.Windows {
@@ -61,7 +61,7 @@ func buildTreeRows(data TreeData) []treeRow {
 				rows = append(rows, treeRow{
 					key:       session.ID + "/" + window.ID + "/" + pane.ID,
 					label:     safeTreeText(session.Name) + ": " + safeTreeText(title),
-					selection: TreeTmuxSelection{Target: tmux.PaneTarget{Session: session.ID, Window: window.ID, Pane: pane.ID}},
+					selection: TreeLiveSelection{Target: sessiontree.PaneTarget{Session: session.ID, Window: window.ID, Pane: pane.ID}},
 					agent:     &agentRow{status: status.Status, directory: safeTreeText(directory)},
 				})
 			}
@@ -100,11 +100,11 @@ func agentStatusPriority(status agentstatus.Status) int {
 }
 
 // paneHasOpenCode keeps agent rows and agent-free session rows mutually exclusive.
-func paneHasOpenCode(pane tmux.TreePane, status agentstatus.Snapshot) bool {
+func paneHasOpenCode(pane sessiontree.Pane, status agentstatus.Snapshot) bool {
 	return status.Status != nil || strings.Contains(strings.ToLower(pane.Command), "opencode")
 }
 
-func sessionHasOpenCode(session tmux.TreeSession, statuses map[string]agentstatus.Snapshot) bool {
+func sessionHasOpenCode(session sessiontree.Session, statuses map[string]agentstatus.Snapshot) bool {
 	for _, window := range session.Windows {
 		for _, pane := range window.Panes {
 			if paneHasOpenCode(pane, statuses[pane.ID]) {
