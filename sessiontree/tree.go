@@ -42,4 +42,10 @@ type Pane struct {
 	ID, Command, Path, Title string
 	Index                    int
 	Active                   bool
+	Editor                   *Editor
+}
+
+// Editor describes an observed foreground Neovim instance, independently of shell cwd.
+type Editor struct {
+	Directory string
 }

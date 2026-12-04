@@ -24,6 +24,7 @@ const (
 	TreeConfig
 	TreeZoxide
 	TreeFind
+	TreeNeovim
 )
 
 func (s TreeSource) String() string {
@@ -36,6 +37,8 @@ func (s TreeSource) String() string {
 		return "zoxide"
 	case TreeFind:
 		return "find"
+	case TreeNeovim:
+		return "Neovim"
 	default:
 		return "tmux"
 	}
@@ -80,6 +83,8 @@ type treeListState struct {
 type TreeOptions struct {
 	Label, LiveSourceLabel string
 	FindOnly               bool
+	// Neovim enables the editor source for backends publishing editor metadata.
+	Neovim bool
 	// Open keeps the UI and visibility lease alive until navigation succeeds.
 	Open func(TreeSelection) error
 }
@@ -159,6 +164,9 @@ func (m *TreeModel) accept(data TreeData) {
 	}
 	m.pendingKey = ""
 	m.all = buildTreeRows(data)
+	if m.source == TreeNeovim {
+		m.all = buildNeovimRows(data)
+	}
 	m.filter(key)
 }
 
@@ -244,14 +252,18 @@ func (m TreeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "ctrl+o":
 			return m, nil
-		case "ctrl+a", "ctrl+t", "ctrl+g", "ctrl+x", "ctrl+f":
-			if m.options.FindOnly && key != "ctrl+t" && key != "ctrl+f" {
+		case "ctrl+a", "ctrl+t", "ctrl+g", "ctrl+x", "ctrl+f", "ctrl+v":
+			if key == "ctrl+v" && !m.options.Neovim {
+				return m, nil
+			}
+			if m.options.FindOnly && key != "ctrl+t" && key != "ctrl+f" && key != "ctrl+v" {
 				return m, nil
 			}
 			if m.source == TreeTmux {
 				m.saveTmuxState()
 			}
-			sources := map[string]TreeSource{"ctrl+a": TreeAll, "ctrl+t": TreeTmux, "ctrl+g": TreeConfig, "ctrl+x": TreeZoxide, "ctrl+f": TreeFind}
+			sources := map[string]TreeSource{"ctrl+a": TreeAll, "ctrl+t": TreeTmux, "ctrl+g": TreeConfig, "ctrl+x": TreeZoxide, "ctrl+f": TreeFind, "ctrl+v": TreeNeovim}
+			previousSource := m.source
 			m.source = sources[key]
 			m.generation++
 			m.loading = m.fetch != nil
@@ -259,6 +271,9 @@ func (m TreeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.rows = nil
 			m.cursor = 0
 			m.pendingKey = ""
+			if m.source == TreeNeovim && previousSource != TreeNeovim {
+				m.input.SetValue("")
+			}
 			if m.source == TreeTmux {
 				state := m.tmuxState
 				m.input.SetValue(state.query)
@@ -322,6 +337,12 @@ func (m TreeModel) View() tea.View {
 			if m.input.Value() == "" && m.source == TreeTmux {
 				message = "No " + m.options.LiveSourceLabel + " sessions"
 			}
+			if m.input.Value() == "" && m.source == TreeNeovim {
+				message = "No Neovim instances"
+			}
+			if m.source == TreeNeovim && m.err != nil {
+				message = "Neovim discovery unavailable"
+			}
 			resultLines = append(resultLines, ansi.Truncate(message, m.width, "…"))
 		}
 	}
@@ -338,6 +359,9 @@ func (m TreeModel) View() tea.View {
 	footer := "  " + emphasis.Render("Enter open") + muted.Render("  ^a all  ^t tmux  ^g configs  ^x zoxide  ^f find")
 	if m.options.FindOnly {
 		footer = "  " + emphasis.Render("Enter open") + muted.Render("  ^t "+m.options.LiveSourceLabel+"  ^f find")
+	}
+	if m.options.Neovim {
+		footer += muted.Render("  ^v neovim")
 	}
 	if m.err != nil {
 		footer = lipgloss.NewStyle().Foreground(lipgloss.Color("#ed8796")).Render("  Refresh failed: " + safeTreeText(m.err.Error()))

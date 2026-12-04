@@ -29,6 +29,78 @@ const testInventory = `{
 	}
 }`
 
+func TestSnapshotNeovimMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name, process, cwd string
+		editor             bool
+	}{
+		{"editor", `{"last_exit":null,"foreground":{"name":"nvim","cwd":"/editor"},"ancestors":[{"name":"zsh","cwd":"/shell"}]}`, "/editor", true},
+		{"absolute executable", `{"last_exit":null,"foreground":{"name":"/opt/bin/nvim","cwd":"/editor"},"ancestors":[{"name":"zsh","cwd":"/shell"}]}`, "/editor", true},
+		{"shell mentions nvim", `{"last_exit":null,"foreground":{"name":"zsh","script":"nvim","cwd":"/shell"}}`, "", false},
+		{"missing cwd", `{"last_exit":null,"foreground":{"name":"nvim"},"ancestors":[{"name":"zsh","cwd":"/shell"}]}`, "", true},
+		{"missing process", `{}`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var fixture map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal([]byte(testInventory), &fixture))
+			fixture["processes"] = json.RawMessage(`{"block:1":{"data":` + tc.process + `},"block:3":{"error":"disconnected"}}`)
+			data, err := json.Marshal(fixture)
+			require.NoError(t, err)
+			sh := shell.NewMockShell(t)
+			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "do", "--all", "-e", mock.Anything).
+				Return(string(data), nil).Once()
+			got, err := NewBackend(sh, "rex-test", testServer, "client:origin").Snapshot()
+			require.NoError(t, err)
+			pane := got.Sessions[0].Windows[0].Panes[0]
+			if tc.editor {
+				require.NotNil(t, pane.Editor)
+				require.Equal(t, tc.cwd, pane.Editor.Directory)
+				require.Equal(t, "/shell", pane.Path, "session reuse must retain the owning shell cwd")
+			} else {
+				require.Nil(t, pane.Editor)
+			}
+			require.Nil(t, got.Sessions[1].Windows[0].Panes[0].Editor)
+		})
+	}
+}
+
+func TestEditorSnapshotRequiresCompleteProcessObservations(t *testing.T) {
+	for _, tc := range []struct {
+		name, processes string
+		wantError       bool
+	}{
+		{"RPC failure", `{"block:1":{"error":"disconnected"},"block:3":{"data":{"last_exit":null,"foreground":{"name":"zsh"}}}}`, true},
+		{"missing response", `{"block:3":{"data":{"last_exit":null,"foreground":{"name":"zsh"}}}}`, true},
+		{"malformed response", `{"block:1":{"data":{"last_exit":null,"foreground":42}},"block:3":{"data":{"last_exit":null,"foreground":{"name":"zsh"}}}}`, true},
+		{"missing foreground", `{"block:1":{"data":{"last_exit":null}},"block:3":{"data":{"last_exit":null,"foreground":{"name":"zsh"}}}}`, true},
+		{"missing identity", `{"block:1":{"data":{"last_exit":null,"foreground":{}}},"block:3":{"data":{"last_exit":null,"foreground":{"name":"zsh"}}}}`, true},
+		{"no cwd or ancestry required", `{"block:1":{"data":{"last_exit":null,"foreground":{"name":"nvim"}}},"block:3":{"data":{"last_exit":{"exit_code":0}}}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var fixture map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal([]byte(testInventory), &fixture))
+			fixture["processes"] = json.RawMessage(tc.processes)
+			data, err := json.Marshal(fixture)
+			require.NoError(t, err)
+			sh := shell.NewMockShell(t)
+			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "do", "--all", "-e", mock.Anything).
+				Return(string(data), nil).Twice()
+			backend := NewBackend(sh, "rex-test", testServer, "client:origin")
+			got, err := backend.EditorSnapshot()
+			if tc.wantError {
+				require.ErrorContains(t, err, "editor discovery")
+				require.ErrorContains(t, err, "block:1")
+			} else {
+				require.NoError(t, err)
+				require.NotNil(t, got.Sessions[0].Windows[0].Panes[0].Editor)
+				require.Empty(t, got.Sessions[0].Windows[0].Panes[0].Editor.Directory)
+			}
+			_, err = backend.Snapshot()
+			require.NoError(t, err, "ordinary inventory must remain tolerant")
+		})
+	}
+}
+
 func TestSnapshotBatchFailuresStayVisible(t *testing.T) {
 	for _, tc := range []struct {
 		name, response, diagnostic string
@@ -51,8 +123,8 @@ func TestSnapshotBatchFailuresStayVisible(t *testing.T) {
 }
 
 func TestSnapshotBatchProcessFailurePreservesStrictDirectoryChecks(t *testing.T) {
-	for _, strict := range []bool{false, true} {
-		t.Run(map[bool]string{false: "list", true: "directory"}[strict], func(t *testing.T) {
+	for _, mode := range []snapshotMode{snapshotSessions, snapshotDirectories} {
+		t.Run(map[snapshotMode]string{snapshotSessions: "list", snapshotDirectories: "directory"}[mode], func(t *testing.T) {
 			var fixture map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal([]byte(testInventory), &fixture))
 			fixture["processes"] = json.RawMessage(`{"block:1":{"error":"process disconnected"},"block:3":{"data":{"last_exit":null,"foreground":{"name":"zsh","cwd":"/plain"}}}}`)
@@ -61,8 +133,8 @@ func TestSnapshotBatchProcessFailurePreservesStrictDirectoryChecks(t *testing.T)
 			sh := shell.NewMockShell(t)
 			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "do", "--all", "-e", mock.Anything).
 				Return(string(data), nil).Once()
-			got, err := NewBackend(sh, "rex-test", testServer, "client:origin").snapshot(strict)
-			if strict {
+			got, err := NewBackend(sh, "rex-test", testServer, "client:origin").snapshot(mode)
+			if mode == snapshotDirectories {
 				require.ErrorContains(t, err, "directory observation")
 				require.ErrorContains(t, err, "process disconnected")
 			} else {

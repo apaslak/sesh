@@ -63,18 +63,25 @@ func renderTreeRow(row treeRow, width int, home string, selected bool) string {
 		marker = "› "
 	}
 	prefix := segment(" "+marker, lipgloss.Color("#c6a0f6"))
-	if row.agent == nil {
+	if row.agent == nil && row.editor == nil {
 		return finish(prefix + segment(row.label, lipgloss.Color("#cad3f5")))
 	}
-	indicator, statusColor := agentIndicator(row.agent.status)
-	badge := indicator + strings.Repeat(" ", max(0, 13-ansi.StringWidth(indicator)))
-	prefix += segment(badge+"  ", statusColor)
+	directory := ""
+	if row.editor != nil {
+		directory = row.editor.Directory
+	}
+	if row.agent != nil {
+		directory = row.agent.directory
+		indicator, statusColor := agentIndicator(row.agent.status)
+		badge := indicator + strings.Repeat(" ", max(0, 13-ansi.StringWidth(indicator)))
+		prefix += segment(badge+"  ", statusColor)
+	}
 	rightInset := min(1, width)
 	room := max(0, width-ansi.StringWidth(prefix)-rightInset)
 	// Split tight space between title/path; a short title lends its unused
 	// budget to the path, and a short path leaves more room for the title.
 	reservedTitle := min(ansi.StringWidth(row.label), max(1, (room-2)/2))
-	path := ansi.Truncate(agentDisplayPath(row.agent.directory, home), max(0, room-2-reservedTitle), "…")
+	path := ansi.Truncate(agentDisplayPath(directory, home), max(0, room-2-reservedTitle), "…")
 	gap := 0
 	if path != "" {
 		gap = 2

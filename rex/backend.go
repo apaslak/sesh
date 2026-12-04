@@ -56,11 +56,26 @@ func (b *Backend) ServerIdentity() (string, error) {
 
 // Snapshot lists placed panes only, retaining plain and agent-bearing sessions.
 func (b *Backend) Snapshot() (sessiontree.Snapshot, error) {
-	return b.snapshot(false)
+	return b.snapshot(snapshotSessions)
 }
 
-// snapshot requires complete local process observations before directory creation.
-func (b *Backend) snapshot(requireDirectories bool) (sessiontree.Snapshot, error) {
+// EditorSnapshot requires complete process discovery without requiring shell directories.
+func (b *Backend) EditorSnapshot() (sessiontree.Snapshot, error) {
+	return b.snapshot(snapshotEditors)
+}
+
+// snapshotMode selects the completeness needed by each inventory consumer.
+type snapshotMode uint8
+
+const (
+	snapshotSessions snapshotMode = iota
+	snapshotDirectories
+	snapshotEditors
+)
+
+// snapshot preserves tolerant session listing while validating stricter consumers.
+func (b *Backend) snapshot(mode snapshotMode) (sessiontree.Snapshot, error) {
+	requireDirectories := mode == snapshotDirectories
 	var snapshot sessiontree.Snapshot
 	inventory, err := b.inventory()
 	if err != nil {
@@ -113,6 +128,9 @@ func (b *Backend) snapshot(requireDirectories bool) (sessiontree.Snapshot, error
 						if processErr == nil && process.Foreground != nil && process.Foreground.Name == "" {
 							processErr = fmt.Errorf("foreground process identity unavailable")
 						}
+						if mode == snapshotEditors && processErr != nil {
+							return snapshot, fmt.Errorf("editor discovery for %s: %w", block.ID, processErr)
+						}
 						local := status.HostID != "" && block.HostID == status.HostID
 						if requireDirectories && !local && (status.HostID == "" || block.HostID == "") {
 							return snapshot, fmt.Errorf("directory observation lacks host identity")
@@ -122,6 +140,9 @@ func (b *Backend) snapshot(requireDirectories bool) (sessiontree.Snapshot, error
 						}
 						if processErr == nil && process.Foreground != nil {
 							pane.Command = process.Foreground.Name + " " + process.Foreground.Script
+							if filepath.Base(process.Foreground.Name) == "nvim" {
+								pane.Editor = &sessiontree.Editor{Directory: process.Foreground.Cwd}
+							}
 							if local {
 								path, shell := owningShellDirectory(process)
 								if requireDirectories && !shell {

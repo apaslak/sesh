@@ -98,10 +98,14 @@ func runRexPicker(cmd *cobra.Command, base *BaseDeps) error {
 			data.Entries, err = find(home)
 			return data, err
 		}
-		if source != picker.TreeTmux {
+		if source != picker.TreeTmux && source != picker.TreeNeovim {
 			return data, fmt.Errorf("unsupported Rex picker source")
 		}
-		topology, err := backend.Snapshot()
+		snapshot := backend.Snapshot
+		if source == picker.TreeNeovim {
+			snapshot = backend.EditorSnapshot
+		}
+		topology, err := snapshot()
 		if err != nil {
 			return data, err
 		}
@@ -109,6 +113,9 @@ func runRexPicker(cmd *cobra.Command, base *BaseDeps) error {
 			return data, fmt.Errorf("Rex server restarted; reopen the picker")
 		}
 		data.Topology = topology
+		if source == picker.TreeNeovim {
+			return data, nil
+		}
 		for _, session := range topology.Sessions {
 			for _, window := range session.Windows {
 				for _, pane := range window.Panes {
@@ -135,6 +142,6 @@ func runRexPicker(cmd *cobra.Command, base *BaseDeps) error {
 			return fmt.Errorf("unknown Rex selection")
 		}
 	}
-	_, selected, err := picker.PickTreeWithOptions(fetch, query, picker.TreeOptions{Label: "Rex", LiveSourceLabel: "rex", FindOnly: true, Open: open})
+	_, selected, err := picker.PickTreeWithOptions(fetch, query, picker.TreeOptions{Label: "Rex", LiveSourceLabel: "rex", FindOnly: true, Neovim: true, Open: open})
 	return backend.FinishPicker(origin, selected, err)
 }

@@ -22,6 +22,28 @@ type treeRow struct {
 	key, label string
 	selection  TreeSelection
 	agent      *agentRow
+	editor     *sessiontree.Editor
+}
+
+// buildNeovimRows lists editors independently of agent/session suppression.
+func buildNeovimRows(data TreeData) []treeRow {
+	var rows []treeRow
+	for _, session := range data.Topology.Sessions {
+		for _, window := range session.Windows {
+			for _, pane := range window.Panes {
+				if pane.Editor == nil {
+					continue
+				}
+				rows = append(rows, treeRow{
+					key:       session.ID + "/" + window.ID + "/" + pane.ID,
+					label:     safeTreeText(session.Name),
+					selection: TreeLiveSelection{Target: sessiontree.PaneTarget{Session: session.ID, Window: window.ID, Pane: pane.ID}},
+					editor:    &sessiontree.Editor{Directory: safeTreeText(pane.Editor.Directory)},
+				})
+			}
+		}
+	}
+	return rows
 }
 
 func safeTreeText(text string) string {
@@ -122,6 +144,9 @@ func filterTreeRows(rows []treeRow, query string) []treeRow {
 	labels := make([]string, len(rows))
 	for i, row := range rows {
 		labels[i] = row.label
+		if row.editor != nil {
+			labels[i] += " " + row.editor.Directory
+		}
 		if row.agent != nil {
 			indicator, _ := agentIndicator(row.agent.status)
 			labels[i] += " " + row.agent.directory + " " + indicator

@@ -141,7 +141,7 @@ func (b *Backend) connectDirectory(path string, focus func(sessiontree.Target) e
 	}
 	defer os.Remove(lock)
 	// Take a fresh inventory inside the creation lock.
-	snapshot, err := b.snapshot(true)
+	snapshot, err := b.snapshot(snapshotDirectories)
 	if err != nil {
 		return err
 	}

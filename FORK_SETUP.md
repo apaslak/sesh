@@ -41,6 +41,11 @@ This adds only **Ctrl+B, t**; cmd+k and tmux binaries/configuration are unchange
   read → idle/unavailable. Enter opens the selected exact pane or session.
 - Ctrl+F finds directories; Enter creates a shell session there, or reuses a
   live session at the same canonical directory. Ctrl+T returns to the live list.
+- Ctrl+V lists foreground Neovim instances inside Rex, searchable by Rex session
+  name and Neovim working directory. Enter focuses the exact pane; Ctrl+T restores
+  the main list's search and selection. Suspended editors and editors inside nested
+  tmux are not discovered. No SwiftBar or Neovim plugin is needed; current files
+  are not tracked.
 - Live refresh retains query/selection. Config, zoxide and all-source controls
   are not offered in the initial Rex mode.
 - Each fresh inventory uses one short-lived Rex CLI connection for all session
