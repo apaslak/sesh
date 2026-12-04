@@ -185,6 +185,14 @@ func (m TreeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = msg.err
 		if msg.err == nil {
 			m.accept(msg.data)
+		} else {
+			key := m.selectedKey()
+			for i, row := range m.all {
+				if row.agent != nil {
+					m.all[i].agent = &agentRow{directory: row.agent.directory}
+				}
+			}
+			m.filter(key)
 		}
 		return m, nil
 	case treeTick:

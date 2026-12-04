@@ -694,15 +694,39 @@ func TestTreeSourceReturnDuringLoadRetainsPendingSelection(t *testing.T) {
 }
 
 func TestTreeRefreshFailureRetainsRowsAndRecovers(t *testing.T) {
-	m := NewTreeModel(nil, "payments")
-	m.accept(treeFixture())
-	m = updateTree(t, m, treeLoaded{data: TreeData{}, err: errors.New("disconnected")})
-	require.Len(t, m.rows, 1)
-	require.Equal(t, "payments", m.input.Value())
-	require.Contains(t, m.View().Content, "disconnected")
-	m = updateTree(t, m, treeLoaded{data: treeFixture()})
-	require.Nil(t, m.err)
-	require.Len(t, m.rows, 1)
+	for _, status := range []agentstatus.Status{
+		agentstatus.Working{Execution: "1"}, agentstatus.Finished{Execution: "1"},
+		agentstatus.Finished{Execution: "1", Read: true}, agentstatus.Attention{}, agentstatus.Idle{},
+	} {
+		t.Run(status.Label(), func(t *testing.T) {
+			data := treeFixture()
+			snapshot := data.Statuses["%2"]
+			snapshot.Status = status
+			data.Statuses["%2"] = snapshot
+			m := NewTreeModel(nil, "payments")
+			m.accept(data)
+			key, selection := m.selectedKey(), m.rows[0].selection
+			m = updateTree(t, m, treeLoaded{err: errors.New("disconnected")})
+			require.Len(t, m.rows, 1)
+			require.Equal(t, "payments", m.input.Value())
+			require.Equal(t, key, m.selectedKey())
+			require.Equal(t, selection, m.rows[0].selection)
+			require.Equal(t, "/conversation/project", m.rows[0].agent.directory)
+			require.Nil(t, m.rows[0].agent.status)
+			require.Contains(t, m.View().Content, "unavailable")
+			require.Contains(t, m.View().Content, "disconnected")
+			m.input.SetValue("unavailable")
+			m.filter("")
+			require.Len(t, m.rows, 2, "filtering must use unavailable, not retained statuses")
+			m.input.SetValue("payments")
+			m.filter(key)
+			m = updateTree(t, m, treeLoaded{data: data})
+			require.Nil(t, m.err)
+			require.Len(t, m.rows, 1)
+			require.Equal(t, key, m.selectedKey())
+			require.Equal(t, status, m.rows[0].agent.status)
+		})
+	}
 }
 
 func TestTreeAllSourceIncludesNormalEntriesWithoutInventingParents(t *testing.T) {
