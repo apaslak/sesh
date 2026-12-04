@@ -187,12 +187,21 @@ func (b *Backend) Focus(target sessiontree.Target) error {
 
 // FocusFromPicker returns to the picker when exact-pane navigation partially succeeds.
 func (b *Backend) FocusFromPicker(target sessiontree.Target, pickerBlock string) error {
+	restore, err := b.pickerRestorer(pickerBlock)
+	if err != nil {
+		return err
+	}
+	return b.focus(target, restore)
+}
+
+// pickerRestorer captures where navigation errors must remain visible.
+func (b *Backend) pickerRestorer(pickerBlock string) (func() error, error) {
 	if !strings.HasPrefix(pickerBlock, "block:") {
-		return fmt.Errorf("missing Rex picker pane")
+		return nil, fmt.Errorf("missing Rex picker pane")
 	}
 	data, err := b.sh.CmdCapture(b.bin, "-S", b.server, "block", "inspect", "-s", pickerBlock, pickerBlock, "--json")
 	if err != nil {
-		return fmt.Errorf("locate Rex picker: %w", err)
+		return nil, fmt.Errorf("locate Rex picker: %w", err)
 	}
 	var placement struct {
 		Session string `json:"session_id"`
@@ -204,16 +213,16 @@ func (b *Backend) FocusFromPicker(target sessiontree.Target, pickerBlock string)
 	if err := json.Unmarshal([]byte(data), &placement); err != nil ||
 		placement.Block.ID != pickerBlock || !strings.HasPrefix(placement.Session, "session:") ||
 		!strings.HasPrefix(placement.Block.Window, "window:") {
-		return fmt.Errorf("invalid Rex picker placement")
+		return nil, fmt.Errorf("invalid Rex picker placement")
 	}
-	return b.focus(target, func() error {
+	return func() error {
 		_, err := b.sh.CmdCapture(b.bin, "-S", b.server, "-C", b.client, "do", "session.select",
 			"session_id="+placement.Session, "window_id="+placement.Block.Window)
 		if err != nil {
 			return fmt.Errorf("return to Rex picker: %w", err)
 		}
 		return nil
-	})
+	}, nil
 }
 
 func (b *Backend) focus(target sessiontree.Target, restore func() error) error {
@@ -265,10 +274,13 @@ func (b *Backend) focus(target sessiontree.Target, restore func() error) error {
 		args = append(args, "window_id="+windowID)
 	}
 	if _, err := b.sh.CmdCapture(b.bin, args...); err != nil {
-		return fmt.Errorf("select Rex session: %w", err)
+		return &selectionError{err: fmt.Errorf("select Rex session: %w", err)}
 	}
 	if blockID != "" {
 		_, err = b.call("session.focus_block", request{Session: sessionID, Block: blockID})
+		if err != nil {
+			err = &selectionError{err: err}
+		}
 		if err != nil && restore != nil {
 			return errors.Join(err, restore())
 		}

@@ -110,6 +110,11 @@ type createRequest struct {
 
 // ConnectDirectory reuses canonical paths and serializes session creation across processes.
 func (b *Backend) ConnectDirectory(path string) error {
+	return b.connectDirectory(path, b.Focus)
+}
+
+// connectDirectory retains creation locking while allowing tracked navigation after resolution.
+func (b *Backend) connectDirectory(path string, focus func(sessiontree.Target) error) error {
 	canonical, err := CanonicalDirectory(path)
 	if err != nil {
 		return err
@@ -247,5 +252,5 @@ func (b *Backend) ConnectDirectory(path string) error {
 	if err := saveDirectories(registryPath, registry); err != nil {
 		return err
 	}
-	return b.Focus(sessiontree.SessionTarget{Session: sessionID})
+	return focus(sessiontree.SessionTarget{Session: sessionID})
 }
