@@ -152,8 +152,12 @@ func TestSnapshotDoesNotTurnRPCFailureIntoEmptyList(t *testing.T) {
 func TestSnapshotRejectsIncompleteSessionView(t *testing.T) {
 	for _, view := range []string{
 		`{"session_id":"session:1"}`,
+		`{"session_id":"session:1","revision":1}`,
+		`{"session_id":"session:1","revision":1,"windows":null}`,
 		`{"session_id":"session:1","revision":1,"windows":[{"window_id":"window:1"}]}`,
+		`{"session_id":"session:1","revision":1,"windows":[{"window_id":"window:1","layers":null}]}`,
 		`{"session_id":"session:1","revision":1,"windows":[{"window_id":"window:1","layers":[{}]}]}`,
+		`{"session_id":"session:1","revision":1,"windows":[{"window_id":"window:1","layers":[{"blocks":null}]}]}`,
 	} {
 		t.Run(view, func(t *testing.T) {
 			sh := shell.NewMockShell(t)
@@ -162,6 +166,19 @@ func TestSnapshotRejectsIncompleteSessionView(t *testing.T) {
 			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.view", `{"session_id":"session:1"}`).Return(view, nil)
 			_, err := NewBackend(sh, "rex-test", testServer, "client:origin").Snapshot()
 			require.ErrorContains(t, err, "view")
+		})
+	}
+}
+
+func TestDecodeViewAcceptsExplicitlyEmptyInventories(t *testing.T) {
+	for _, view := range []string{
+		`{"session_id":"session:1","revision":1,"windows":[]}`,
+		`{"session_id":"session:1","revision":1,"windows":[{"layers":[]}]}`,
+		`{"session_id":"session:1","revision":1,"windows":[{"layers":[{"blocks":[]}]}]}`,
+	} {
+		t.Run(view, func(t *testing.T) {
+			_, err := decodeView([]byte(view), "session:1")
+			require.NoError(t, err)
 		})
 	}
 }

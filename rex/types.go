@@ -60,30 +60,15 @@ type request struct {
 // decodeView rejects omitted inventory containers while accepting explicitly empty ones.
 func decodeView(data []byte, session string) (viewResult, error) {
 	var view viewResult
-	if err := json.Unmarshal(data, &view); err != nil || view.ID != session || view.Revision == nil {
+	if err := json.Unmarshal(data, &view); err != nil || view.ID != session || view.Revision == nil || view.Windows == nil {
 		return view, fmt.Errorf("invalid Rex session view")
 	}
-	var document struct {
-		Windows []json.RawMessage `json:"windows"`
-	}
-	if err := json.Unmarshal(data, &document); err != nil {
-		return view, err
-	}
-	for _, raw := range document.Windows {
-		var window map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &window); err != nil {
-			return view, err
-		}
-		layers, ok := window["layers"]
-		if !ok {
+	for _, window := range view.Windows {
+		if window.Layers == nil {
 			return view, fmt.Errorf("incomplete Rex window view")
 		}
-		var layerDocuments []map[string]json.RawMessage
-		if err := json.Unmarshal(layers, &layerDocuments); err != nil {
-			return view, err
-		}
-		for _, layer := range layerDocuments {
-			if _, ok := layer["blocks"]; !ok {
+		for _, layer := range window.Layers {
+			if layer.Blocks == nil {
 				return view, fmt.Errorf("incomplete Rex layer view")
 			}
 		}

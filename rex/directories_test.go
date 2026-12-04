@@ -80,13 +80,36 @@ func TestConnectDirectoryUsesOwningShellNotForegroundCommandCwd(t *testing.T) {
 	require.Equal(t, 1, calls)
 }
 
+func TestConnectDirectoryRefusesUnknownOwningShell(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	target := t.TempDir()
+	sh := shell.NewMockShell(t)
+	data, err := json.Marshal(struct {
+		LastExit   *int              `json:"last_exit"`
+		Foreground map[string]string `json:"foreground"`
+		Child      map[string]string `json:"child"`
+	}{
+		Foreground: map[string]string{"name": "elvish", "cwd": target},
+		Child:      map[string]string{"name": "elvish", "cwd": target},
+	})
+	require.NoError(t, err)
+	directoryInventory(t, sh, "").Return(string(data), nil)
+	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.create", mock.Anything).
+		Return("", errors.New("unexpected creation")).Maybe()
+
+	err = NewBackend(sh, "rex-test", testServer, "client:origin").ConnectDirectory(target)
+	require.ErrorContains(t, err, "owning shell")
+	sh.AssertNotCalled(t, "CmdCapture", "rex-test", "-S", testServer, "api", "call", "session.create", mock.Anything)
+}
+
 func TestConnectDirectoryReusesCanonicalPath(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	dir := t.TempDir()
 	link := filepath.Join(t.TempDir(), "alias")
 	require.NoError(t, os.Symlink(dir, link))
 	sh := shell.NewMockShell(t)
-	directoryInventory(t, sh, dir)
+	// One locked directory observation, then fresh target validation before focus.
+	directoryInventory(t, sh, dir).Twice()
 	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "-C", "client:origin", "do", "session.select", "session_id=session:1").Return("", nil)
 	require.NoError(t, NewBackend(sh, "rex-test", testServer, "client:origin").ConnectDirectory(link))
 }

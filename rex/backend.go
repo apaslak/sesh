@@ -129,7 +129,7 @@ func (b *Backend) snapshot(requireDirectories bool) (sessiontree.Snapshot, error
 							pane.Command = process.Foreground.Name + " " + process.Foreground.Script
 							if local {
 								path, shell := owningShellDirectory(process)
-								if requireDirectories && !shell && process.Child != nil && process.Child.Name == "login" {
+								if requireDirectories && !shell {
 									return snapshot, fmt.Errorf("directory observation lacks owning shell ancestry")
 								}
 								if requireDirectories && shell && path == "" {

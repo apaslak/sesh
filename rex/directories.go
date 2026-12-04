@@ -117,7 +117,7 @@ func (b *Backend) ConnectDirectory(path string) error {
 	if !strings.HasPrefix(b.client, "client:") {
 		return fmt.Errorf("missing originating Rex app")
 	}
-	snapshot, err := b.snapshot(true)
+	server, err := b.ServerIdentity()
 	if err != nil {
 		return err
 	}
@@ -129,19 +129,18 @@ func (b *Backend) ConnectDirectory(path string) error {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return err
 	}
-	registryPath := filepath.Join(directory, agentstatus.Filename(snapshot.Server, "directories"))
+	registryPath := filepath.Join(directory, agentstatus.Filename(server, "directories"))
 	lock := registryPath + ".lock"
 	if err := os.Mkdir(lock, 0700); err != nil {
 		return fmt.Errorf("another Rex directory connection may be in progress: %w", err)
 	}
 	defer os.Remove(lock)
 	// Take a fresh inventory inside the creation lock.
-	initialServer := snapshot.Server
-	snapshot, err = b.snapshot(true)
+	snapshot, err := b.snapshot(true)
 	if err != nil {
 		return err
 	}
-	if snapshot.Server != initialServer {
+	if snapshot.Server != server {
 		return fmt.Errorf("Rex server restarted during directory lookup")
 	}
 	registry := directoryRegistry{Version: 1, Server: snapshot.Server, Directories: map[string]directoryRecord{}}
