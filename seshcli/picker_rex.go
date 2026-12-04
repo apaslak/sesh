@@ -122,11 +122,15 @@ func runRexPicker(cmd *cobra.Command, base *BaseDeps) error {
 	}
 	query, _ := cmd.Flags().GetString("query")
 	open := func(selection picker.TreeSelection) error {
+		navigation, err := rex.NewNavigation(backend, origin)
+		if err != nil {
+			return err
+		}
 		switch selection := selection.(type) {
 		case picker.TreeLiveSelection:
-			return backend.FocusFromPicker(selection.Target, os.Getenv("REX_BLOCK"))
+			return navigation.FocusFromPicker(selection.Target, os.Getenv("REX_BLOCK"))
 		case picker.TreeNameSelection:
-			return backend.ConnectDirectory(selection.Name)
+			return navigation.ConnectDirectoryFromPicker(selection.Name, os.Getenv("REX_BLOCK"))
 		default:
 			return fmt.Errorf("unknown Rex selection")
 		}

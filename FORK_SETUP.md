@@ -67,6 +67,49 @@ This adds only **Ctrl+B, t**; cmd+k and tmux binaries/configuration are unchange
 - A concurrent/stale directory or launch lock fails closed; do not remove one
   until the corresponding launcher has stopped.
 
+### Previous-session hotkeys
+
+The picker shares explicit per-app session history with `sesh-rex rex-switch`.
+This avoids Rex's pane-focus history losing the session when a temporary picker
+pane closes. History records the real originating tab/pane only after a successful
+cross-session switch. Same-session selections and cancelling the picker leave the
+previous session unchanged.
+
+Custom hotkeys can call the same command using the originating action context:
+
+```lua
+local argv = {
+  "/absolute/path/to/.local/bin/sesh-rex", "rex-switch",
+  "--client", ctx.client_id, "--origin", ctx.block_id,
+  "--rex-binary", "/absolute/path/to/rex",
+  "--rex-server", "unix:///absolute/path/to/rex/server.sock",
+  "--last",
+}
+local result, err = rex.exec(argv, { timeout = 10 })
+if not result then error(err) end
+if not result.ok then error(result.stderr) end
+```
+
+For a Notes shortcut, look up the unique session labeled `notes`, then replace
+`"--last"` with `"--session", notes_session_id`. Do not use the temporary picker
+block as `--origin`. Shift+L can then toggle between the last two tracked sessions,
+restoring the exact originating tab/pane.
+
+History starts empty and is isolated by Rex server instance and originating app.
+Native cmd+k switches are not tracked: if the current session differs from the
+last tracked destination, previous-session navigation fails rather than guessing.
+Select a session through the picker or Notes shortcut to restart tracking.
+Deleted targets and corrupt state produce errors; there is no arbitrary-session
+fallback. Uncertain navigation or a failed history commit disables previous-session
+navigation until a successful explicit switch. A stale navigation lock fails closed;
+inspect the reported lock and ensure its process has stopped before removing it.
+Private JSON records and locks live under `$XDG_STATE_HOME/sesh/rex`
+(default `~/.local/state/sesh/rex`).
+
+Deploy the updated binary and hotkey configuration together. Replacing an installed
+`sesh-rex` and reloading live Rex configuration are separate, explicit setup actions;
+editing/building this source does neither.
+
 Test before relying on it: open/Enter to an agent, Ctrl+F create/reuse a session,
 Escape, status refresh, and completion remaining unread while covered/blurred.
 If the bridge already references this source checkout, OpenCode may reload it
@@ -78,6 +121,13 @@ For a read-only compatibility check against an explicit local Rex server
 
 ```sh
 SESH_REX_TEST_SERVER="unix:///absolute/path/to/rex/server.sock" go test ./rex -run TestInventoryLive -v
+```
+
+For a disposable-server navigation regression check (requires the Rex CLI; no app
+navigation or existing sessions are touched):
+
+```sh
+SESH_REX_ISOLATED_TEST=1 go test -race ./rex -run '^TestNavigationIsolated$' -v
 ```
 
 Release packaging is prepared here; downloadable fork assets become available

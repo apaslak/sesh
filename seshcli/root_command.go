@@ -28,6 +28,7 @@ func NewRootCommand(version string) *cobra.Command {
 		NewRenameCommand(base),
 		NewPreviewCommand(base),
 		NewPickerCommand(base),
+		NewRexSwitchCommand(base),
 		NewWindowCommand(base),
 		NewWorktreeCommand(base),
 	)
