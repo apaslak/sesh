@@ -1,11 +1,12 @@
-# OpenCode V2 → sesh status bridge
+# OpenCode V2 → sesh status bridge (tmux and Rex)
 
 For a prebuilt fork binary plus this plugin, start with
 [the fork setup guide](../../FORK_SETUP.md). Source-checkout development/setup is
 described below.
 
-CLI-only plugin for `sesh picker --tree`. Targets OpenCode **2.3.2**
-with compatible public CLI APIs, tmux, and focus events enabled:
+CLI-only plugin for `sesh picker --tree` (tmux) or `sesh picker --rex` (local Rex).
+Targets OpenCode **2.3.2** with compatible public CLI APIs.
+For tmux, enable focus events:
 
 ```tmux
 set -g focus-events on
@@ -28,12 +29,13 @@ Add this directory's absolute path to `plugins` in
 }
 ```
 
-Restart each OpenCode terminal client. Do not install this as a server-only
+OpenCode reloads CLI configuration automatically; use `/reload` if a client needs
+a forced reload. Do not install this as a server-only
 plugin: OpenCode's shared service does not own a tmux pane.
 
 The plugin observes the displayed conversation (no tab rows), execution outcome,
 and pending permissions/forms in its conversation family. Metadata includes the
-conversation's `location.directory`, not the pane's working directory. Restart
+conversation's `location.directory`, not the pane's working directory. Reload
 existing clients after updating the plugin to publish that optional field;
 older snapshots remain readable but display `path unavailable`. It writes private,
 atomic, versioned metadata under `$XDG_STATE_HOME/sesh/opencode` (default
@@ -77,6 +79,25 @@ state/publication without undoing an acknowledgement that was valid when committ
 
 This targets local OpenCode terminals inside local tmux. A remote OpenCode
 service is accessed through the terminal's configured client; remote tmux and
-headless OpenCode instances are not discovered. Outside tmux the plugin is inert.
+headless OpenCode instances are not discovered.
+
+## Rex terminals
+
+The same plugin recognizes a process-local `REX_BLOCK` and local `REX_SERVER`.
+`SESH_REX_BINARY` can name an explicit Rex executable; otherwise it resolves `rex`
+from the terminal's PATH. Nested tmux keeps its existing tmux identity.
+Outside either supported terminal context, the plugin is inert.
+
+Rex records use a disjoint `rex:<server instance ID>` namespace with full block
+IDs. Read/unread remains this plugin's execution-aware state, not Rex's native
+status acknowledgment. Read requires an affirmative terminal focus event, the
+active window/focused pane, and no live sesh picker lease. Initial/unknown focus
+does not acknowledge work. API failure, disconnection or a server restart cannot
+mark a result read; unusable metadata expires rather than claiming idle.
+
+The existing descendant-chain completion barrier, pending report checks,
+permission/forms, owner-specific records and persistent acknowledgment are
+shared unchanged. No native OSC status reporting is installed by this port.
+See [Rex setup](../../FORK_SETUP.md#rex-opt-in-source-build) for the launcher.
 
 Development dependencies are local to this package; Go builds need none of them.

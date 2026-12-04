@@ -3,6 +3,72 @@
 This fork adds an agent-focused tmux picker with OpenCode V2 status. Install it
 beside upstream `sesh`, not over it. **No Go toolchain or repository clone needed.**
 
+## Rex (opt-in, source build)
+
+Rex support coexists with tmux: `picker --tree` remains the tmux picker;
+`picker --rex` uses the same live agent list with a Rex backend.
+This path targets a local Rex server over its Unix socket, with the current
+OpenCode V2 CLI bridge (tested with plugin API 2.3.2).
+
+Build a separately named binary, leaving an existing `sesh-fork` untouched:
+
+```sh
+go build -o "$HOME/.local/bin/sesh-rex" .
+```
+
+Enable **Remote Control** in Rex's Settings → General so the picker can select
+sessions in the app that opened it. `fd` must be available in the normal terminal
+shell's PATH for directory search.
+
+Add the following to Rex's `init.lua`, substituting your absolute paths.
+`command -v rex` identifies the installed CLI; prefer its `Versions/Current`
+path rather than pinning a numbered app version. `rex whoami --json` reports the
+server endpoint. Do not replace your other bindings:
+
+```lua
+dofile("/absolute/path/to/sesh/integrations/rex.lua")({
+  sesh = "/absolute/path/to/.local/bin/sesh-rex",
+  rex = "/absolute/path/to/Rex Server.app/Contents/MacOS/rex",
+  server = "unix:///absolute/path/to/rex/server.sock",
+})
+```
+
+Run `rex config check`, then `rex config reload` using that verified Rex binary.
+This adds only **Ctrl+B, t**; cmd+k and tmux binaries/configuration are unchanged.
+
+- The picker opens in a temporary floating terminal. Escape closes it.
+- Agents appear before ordinary sessions, ranked unread → attention → working →
+  read → idle/unavailable. Enter opens the selected exact pane or session.
+- Ctrl+F finds directories; Enter creates a shell session there, or reuses a
+  live session at the same canonical directory. Ctrl+T returns to the live list.
+- Live refresh retains query/selection. Config, zoxide and all-source controls
+  are not offered in the initial Rex mode.
+- The same [OpenCode bridge](plugins/opencode-sesh/README.md) publishes
+  conversation titles, directories and execution status. Without usable bridge
+  metadata, command-recognized agents show unavailable, never guessed idle.
+- The launcher uses a login shell without loading interactive shell plugins.
+  Directory search resolves `fd` lazily, falling back to your interactive shell's
+  PATH once if needed; command arguments remain argv rather than shell text.
+- Private directory mappings remember sessions even after the shell changes cwd.
+  External-session matching uses the owning shell's cwd, not a foreground command
+  temporarily running elsewhere. Ambiguous/incomplete observations fail rather
+  than select arbitrarily or create a duplicate.
+- Session startup checks the selected directory inside the new terminal before
+  executing the login shell, so a removed directory cannot silently open home.
+- Navigation/creation failures stay visible in the picker. Enter dismisses the
+  error back to the list; Escape cancels. The picker closes only after success
+  or cancellation, not while an operation is still running.
+- If session creation loses its response, a pending record prevents a blind retry
+  from creating duplicates. Inspect the live list and the registry path printed
+  in the error before removing only that directory's pending entry.
+- A concurrent/stale directory or launch lock fails closed; do not remove one
+  until the corresponding launcher has stopped.
+
+Test before relying on it: open/Enter to an agent, Ctrl+F create/reuse a session,
+Escape, status refresh, and completion remaining unread while covered/blurred.
+If the bridge already references this source checkout, OpenCode may reload it
+when source changes; no second plugin installation is needed.
+
 Release packaging is prepared here; downloadable fork assets become available
 only after a maintainer publishes a release. Do not use upstream release assets
 or `brew install sesh` for this feature.
