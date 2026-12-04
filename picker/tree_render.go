@@ -45,7 +45,7 @@ func agentDisplayPath(directory, home string) string {
 
 // renderTreeRow keeps status, title, and a muted right-aligned path on one line.
 // Every segment shares the selection background, including padding and path.
-func renderTreeRow(row treeRow, width int, home string, selected bool) []string {
+func renderTreeRow(row treeRow, width int, home string, selected bool) string {
 	width = max(0, width)
 	segment := func(text string, foreground color.Color) string {
 		style := lipgloss.NewStyle().Foreground(foreground)
@@ -64,7 +64,7 @@ func renderTreeRow(row treeRow, width int, home string, selected bool) []string 
 	}
 	prefix := segment(" "+marker, lipgloss.Color("#c6a0f6"))
 	if row.agent == nil {
-		return []string{finish(prefix + segment(row.label, lipgloss.Color("#cad3f5")))}
+		return finish(prefix + segment(row.label, lipgloss.Color("#cad3f5")))
 	}
 	indicator, statusColor := agentIndicator(row.agent.status)
 	badge := indicator + strings.Repeat(" ", max(0, 13-ansi.StringWidth(indicator)))
@@ -83,5 +83,5 @@ func renderTreeRow(row treeRow, width int, home string, selected bool) []string 
 	line := prefix + segment(title, lipgloss.Color("#cad3f5"))
 	padding := strings.Repeat(" ", max(0, width-ansi.StringWidth(line)-ansi.StringWidth(path)-rightInset))
 	line += segment(padding+path+strings.Repeat(" ", rightInset), lipgloss.Color("#a5adcb"))
-	return []string{finish(line)}
+	return finish(line)
 }

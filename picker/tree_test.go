@@ -324,20 +324,18 @@ func TestTreeAgentRowsKeepPathInline(t *testing.T) {
 	m := NewTreeModel(nil, "payments")
 	m.accept(treeFixture())
 	for _, width := range []int{80, 120, 200} {
-		lines := renderTreeRow(m.rows[0], width, "", true)
-		require.Len(t, lines, 1)
-		first := ansi.Strip(lines[0])
+		line := renderTreeRow(m.rows[0], width, "", true)
+		first := ansi.Strip(line)
+		require.NotContains(t, first, "\n")
 		require.Contains(t, first, "›")
 		require.Contains(t, first, "● working")
 		require.Contains(t, first, "work: Review payments")
 		require.True(t, strings.HasSuffix(first, "  /conversation/project "), first)
-		require.Contains(t, lines[0], "38;2;165;173;203", "path retains muted foreground")
-		require.Contains(t, lines[0], "48;2;54;58;79", "selection retains row background")
-		for _, line := range lines {
-			require.Equal(t, width, ansi.StringWidth(line))
-		}
+		require.Contains(t, line, "38;2;165;173;203", "path retains muted foreground")
+		require.Contains(t, line, "48;2;54;58;79", "selection retains row background")
+		require.Equal(t, width, ansi.StringWidth(line))
 		unselected := renderTreeRow(m.rows[0], width, "", false)
-		require.NotContains(t, ansi.Strip(unselected[0]), "›")
+		require.NotContains(t, ansi.Strip(unselected), "›")
 	}
 }
 
@@ -346,9 +344,7 @@ func TestTreeAgentInlineRowTruncatesWithoutHidingStatus(t *testing.T) {
 		status: agentstatus.Attention{Reason: "permission"}, directory: "/a/very/long/conversation/path",
 	}}
 	for _, width := range []int{0, 1, 10, 20, 30, 40, 60, 120} {
-		lines := renderTreeRow(row, width, "", true)
-		require.Len(t, lines, 1)
-		line := ansi.Strip(lines[0])
+		line := ansi.Strip(renderTreeRow(row, width, "", true))
 		require.Equal(t, width, ansi.StringWidth(line))
 		require.NotContains(t, line, "\n")
 		if width >= 20 {
@@ -564,9 +560,8 @@ func TestTreeAgentPathRightAlignedWithInset(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, selected := range []bool{false, true} {
 				row := treeRow{label: "session: title", agent: &agentRow{status: agentstatus.Idle{}, directory: tc.directory}}
-				lines := renderTreeRow(row, tc.width, tc.home, selected)
-				require.Len(t, lines, 1)
-				path := ansi.Strip(lines[0])
+				path := ansi.Strip(renderTreeRow(row, tc.width, tc.home, selected))
+				require.NotContains(t, path, "\n")
 				require.Equal(t, tc.width, ansi.StringWidth(path))
 				if tc.width > 0 {
 					require.True(t, strings.HasSuffix(path, tc.want+" "), path)

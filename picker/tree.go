@@ -307,40 +307,12 @@ func (m TreeModel) View() tea.View {
 	available := max(0, m.height-4)
 	var resultLines []string
 	if len(m.rows) > 0 && available > 0 {
-		// Keep ranking/selection in logical order. Only reverse whole visible
-		// rows, so each agent's status, title, and inline path stay together.
-		start := min(m.cursor, len(m.rows)-1)
-		selected := renderTreeRow(m.rows[start], m.width, m.home, true)
-		selected = selected[:min(len(selected), available)]
-		blocks := [][]string{selected}
-		used := len(selected)
-		for start > 0 {
-			block := renderTreeRow(m.rows[start-1], m.width, m.home, false)
-			if used+len(block) > available {
-				break
-			}
-			start--
-			blocks = append(blocks, block)
-			used += len(block)
+		// Keep logical ranking intact; display the visible interval bottom-up.
+		start := max(0, m.cursor-available+1)
+		end := min(len(m.rows), start+available)
+		for i := end - 1; i >= start; i-- {
+			resultLines = append(resultLines, renderTreeRow(m.rows[i], m.width, m.home, i == m.cursor))
 		}
-		for _, block := range blocks {
-			resultLines = append(resultLines, block...)
-		}
-		// Later-ranked rows go above the selection and earlier-ranked rows.
-		blocks = nil
-		for i := m.cursor + 1; i < len(m.rows); i++ {
-			block := renderTreeRow(m.rows[i], m.width, m.home, false)
-			if used+len(block) > available {
-				break
-			}
-			blocks = append(blocks, block)
-			used += len(block)
-		}
-		var upperLines []string
-		for i := len(blocks) - 1; i >= 0; i-- {
-			upperLines = append(upperLines, blocks[i]...)
-		}
-		resultLines = append(upperLines, resultLines...)
 	}
 	if len(m.rows) == 0 && available > 0 {
 		if m.loading {
