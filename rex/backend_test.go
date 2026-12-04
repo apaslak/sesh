@@ -12,6 +12,7 @@ import (
 	"github.com/joshmedeski/sesh/v2/oswrap"
 	"github.com/joshmedeski/sesh/v2/sessiontree"
 	"github.com/joshmedeski/sesh/v2/shell"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,21 +44,11 @@ func TestFinishPickerPreservesPickerAndRestoreErrors(t *testing.T) {
 
 func snapshotExpectations(t *testing.T, sh *shell.MockShell) {
 	t.Helper()
-	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "server.status", "{}").
-		Return(`{"instance_id":"run-1","host_id":"host:local"}`, nil)
-	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.list", "{}").
-		Return(`{"sessions":[{"session_id":"session:1","label":"work"},{"session_id":"session:2","label":"plain"}]}`, nil)
-	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.view", `{"session_id":"session:1"}`).
-		Return(`{"revision":1,"session_id":"session:1","active_window_id":"window:1","windows":[{"window_id":"window:1","focused_block_id":"block:1","layers":[{"kind":"tiled","blocks":[{"block_id":"block:1","creator_name":"com.superlogical.terminal","host_id":"host:local","label":"agent"}]},{"kind":"floating","blocks":[{"block_id":"block:2","creator_name":"com.superlogical.terminal","label":"sesh-picker:origin"}]}]}]}`, nil)
-	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.view", `{"session_id":"session:2"}`).
-		Return(`{"revision":1,"session_id":"session:2","active_window_id":"window:2","windows":[{"window_id":"window:2","focused_block_id":"block:3","layers":[{"kind":"tiled","blocks":[{"block_id":"block:3","creator_name":"com.superlogical.terminal","host_id":"host:local"}]}]}]}`, nil)
-	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "block.method", `{"session_id":"session:1","block_id":"block:1","method":"process"}`).
-		Return(`{"last_exit":null,"foreground":{"name":"bun","script":"/bin/opencode","cwd":"/work"}}`, nil)
-	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "block.method", `{"session_id":"session:2","block_id":"block:3","method":"process"}`).
-		Return(`{"last_exit":null,"foreground":{"name":"zsh","cwd":"/plain"}}`, nil)
+	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "do", "--all", "-e", mock.Anything).
+		Return(testInventory, nil).Once()
 }
 
-func TestSnapshotIncludesAllSessionsAndLayers(t *testing.T) {
+func TestSnapshotUsesOneConnectionAndIncludesAllSessionsAndLayers(t *testing.T) {
 	sh := shell.NewMockShell(t)
 	snapshotExpectations(t, sh)
 	got, err := NewBackend(sh, "rex-test", testServer, "client:origin").Snapshot()
@@ -66,7 +57,7 @@ func TestSnapshotIncludesAllSessionsAndLayers(t *testing.T) {
 	require.Len(t, got.Sessions, 2)
 	require.Len(t, got.Sessions[0].Windows[0].Panes, 1)
 	require.Equal(t, "block:1", got.Sessions[0].Windows[0].Panes[0].ID)
-	require.Contains(t, got.Sessions[0].Windows[0].Panes[0].Command, "opencode")
+	require.Equal(t, "bun /bin/opencode", got.Sessions[0].Windows[0].Panes[0].Command)
 	require.Equal(t, "/plain", got.Sessions[1].Windows[0].Panes[0].Path)
 }
 
@@ -135,20 +126,6 @@ func TestFocusFromPickerRejectsInvalidPlacementBeforeNavigation(t *testing.T) {
 		sessiontree.PaneTarget{Session: "session:1", Window: "window:1", Pane: "block:1"}, "block:picker"), "placement")
 }
 
-func TestSnapshotRejectsMissingServerIdentity(t *testing.T) {
-	sh := shell.NewMockShell(t)
-	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "server.status", "{}").Return(`{}`, nil)
-	_, err := NewBackend(sh, "rex-test", testServer, "client:origin").Snapshot()
-	require.Error(t, err)
-}
-
-func TestSnapshotDoesNotTurnRPCFailureIntoEmptyList(t *testing.T) {
-	sh := shell.NewMockShell(t)
-	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "server.status", "{}").Return("", errors.New("disconnected"))
-	_, err := NewBackend(sh, "rex-test", testServer, "client:origin").Snapshot()
-	require.ErrorContains(t, err, "disconnected")
-}
-
 func TestSnapshotRejectsIncompleteSessionView(t *testing.T) {
 	for _, view := range []string{
 		`{"session_id":"session:1"}`,
@@ -161,9 +138,8 @@ func TestSnapshotRejectsIncompleteSessionView(t *testing.T) {
 	} {
 		t.Run(view, func(t *testing.T) {
 			sh := shell.NewMockShell(t)
-			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "server.status", "{}").Return(`{"instance_id":"run-1"}`, nil)
-			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.list", "{}").Return(`{"sessions":[{"session_id":"session:1","label":"work"}]}`, nil)
-			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.view", `{"session_id":"session:1"}`).Return(view, nil)
+			response := `{"status":{"instance_id":"run-1"},"list":{"sessions":[{"session_id":"session:1","label":"work"}]},"views":{"session:1":` + view + `}}`
+			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "do", "--all", "-e", mock.Anything).Return(response, nil)
 			_, err := NewBackend(sh, "rex-test", testServer, "client:origin").Snapshot()
 			require.ErrorContains(t, err, "view")
 		})

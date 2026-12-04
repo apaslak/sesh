@@ -62,32 +62,24 @@ func (b *Backend) Snapshot() (sessiontree.Snapshot, error) {
 // snapshot requires complete local process observations before directory creation.
 func (b *Backend) snapshot(requireDirectories bool) (sessiontree.Snapshot, error) {
 	var snapshot sessiontree.Snapshot
-	data, err := b.call("server.status", request{})
+	inventory, err := b.inventory()
 	if err != nil {
 		return snapshot, err
 	}
-	var status statusResult
-	if err := json.Unmarshal(data, &status); err != nil || status.InstanceID == "" {
+	status := inventory.Status
+	if status.InstanceID == "" {
 		return snapshot, fmt.Errorf("invalid Rex server identity")
 	}
 	snapshot.Server = "rex:" + status.InstanceID
-	data, err = b.call("session.list", request{})
-	if err != nil {
-		return snapshot, err
-	}
-	var listed listResult
-	if err := json.Unmarshal(data, &listed); err != nil || listed.Sessions == nil {
+	listed := inventory.List
+	if listed.Sessions == nil {
 		return snapshot, fmt.Errorf("invalid Rex session list")
 	}
 	for _, item := range listed.Sessions {
 		if !strings.HasPrefix(item.ID, "session:") {
 			return snapshot, fmt.Errorf("invalid Rex session ID")
 		}
-		data, err := b.call("session.view", request{Session: item.ID})
-		if err != nil {
-			return snapshot, err
-		}
-		view, err := decodeView(data, item.ID)
+		view, err := decodeView(inventory.Views[item.ID], item.ID)
 		if err != nil {
 			return snapshot, err
 		}
@@ -107,10 +99,13 @@ func (b *Backend) snapshot(requireDirectories bool) (sessiontree.Snapshot, error
 					}
 					pane := sessiontree.Pane{ID: block.ID, Title: block.Label, Index: len(window.Panes), Active: block.ID == w.Focused}
 					if block.Creator == "com.superlogical.terminal" {
-						processData, processErr := b.call("block.method", request{Session: item.ID, Block: block.ID, Method: "process"})
+						response := inventory.Processes[block.ID]
 						var process processResult
-						if processErr == nil {
-							processErr = json.Unmarshal(processData, &process)
+						var processErr error
+						if response.Error != "" {
+							processErr = errors.New(response.Error)
+						} else {
+							processErr = json.Unmarshal(response.Data, &process)
 						}
 						if processErr == nil && (len(process.LastExit) == 0 || (process.Foreground == nil && string(process.LastExit) == "null")) {
 							processErr = fmt.Errorf("process inventory unavailable")

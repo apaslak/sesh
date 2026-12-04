@@ -43,6 +43,9 @@ This adds only **Ctrl+B, t**; cmd+k and tmux binaries/configuration are unchange
   live session at the same canonical directory. Ctrl+T returns to the live list.
 - Live refresh retains query/selection. Config, zoxide and all-source controls
   are not offered in the initial Rex mode.
+- Each fresh inventory uses one short-lived Rex CLI connection for all session
+  and process reads, rather than launching a command per pane. No background
+  service or cached session list is required.
 - The same [OpenCode bridge](plugins/opencode-sesh/README.md) publishes
   conversation titles, directories and execution status. Without usable bridge
   metadata, command-recognized agents show unavailable, never guessed idle.
@@ -68,6 +71,14 @@ Test before relying on it: open/Enter to an agent, Ctrl+F create/reuse a session
 Escape, status refresh, and completion remaining unread while covered/blurred.
 If the bridge already references this source checkout, OpenCode may reload it
 when source changes; no second plugin installation is needed.
+
+Controlled Lua collector tests run in `go test ./rex` without Rex installed.
+For a read-only compatibility check against an explicit local Rex server
+(no navigation, session creation, or configuration reload):
+
+```sh
+SESH_REX_TEST_SERVER="unix:///absolute/path/to/rex/server.sock" go test ./rex -run TestInventoryLive -v
+```
 
 Release packaging is prepared here; downloadable fork assets become available
 only after a maintainer publishes a release. Do not use upstream release assets

@@ -15,17 +15,26 @@ import (
 func directoryInventory(t *testing.T, sh *shell.MockShell, cwd string) *shell.MockShell_CmdCapture_Call {
 	t.Helper()
 	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "server.status", "{}").Return(`{"instance_id":"run-1","host_id":"host:local"}`, nil)
-	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.list", "{}").
-		Return(`{"sessions":[{"session_id":"session:1","label":"existing"}]}`, nil)
-	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.view", `{"session_id":"session:1"}`).
-		Return(`{"revision":1,"session_id":"session:1","active_window_id":"window:1","windows":[{"window_id":"window:1","focused_block_id":"block:1","layers":[{"kind":"tiled","blocks":[{"block_id":"block:1","creator_name":"com.superlogical.terminal","host_id":"host:local"}]}]}]}`, nil)
 	data, err := json.Marshal(struct {
 		LastExit   *int              `json:"last_exit"`
 		Foreground map[string]string `json:"foreground"`
 	}{Foreground: map[string]string{"name": "zsh", "cwd": cwd}})
 	require.NoError(t, err)
-	return sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "block.method", `{"session_id":"session:1","block_id":"block:1","method":"process"}`).
-		Return(string(data), nil)
+	return sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "do", "--all", "-e", mock.Anything).
+		Return(directoryResponse(t, string(data), ""), nil)
+}
+
+// directoryResponse supplies one terminal's observation without changing the creation scenario.
+func directoryResponse(t *testing.T, process, processError string) string {
+	t.Helper()
+	observation, err := json.Marshal(struct {
+		Data  json.RawMessage `json:"data,omitempty"`
+		Error string          `json:"error,omitempty"`
+	}{Data: json.RawMessage(process), Error: processError})
+	require.NoError(t, err)
+	return `{"status":{"instance_id":"run-1","host_id":"host:local"},"list":{"sessions":[{"session_id":"session:1","label":"existing"}]},
+		"views":{"session:1":{"revision":1,"session_id":"session:1","active_window_id":"window:1","windows":[{"window_id":"window:1","focused_block_id":"block:1","layers":[{"blocks":[{"block_id":"block:1","creator_name":"com.superlogical.terminal","host_id":"host:local"}]}]}]}},
+		"processes":{"block:1":` + string(observation) + `}}`
 }
 
 func TestConnectDirectoryRefusesIncompleteProcessObservations(t *testing.T) {
@@ -35,9 +44,9 @@ func TestConnectDirectoryRefusesIncompleteProcessObservations(t *testing.T) {
 			sh := shell.NewMockShell(t)
 			call := directoryInventory(t, sh, t.TempDir())
 			if malformed {
-				call.Return(`{}`, nil)
+				call.Return(directoryResponse(t, `{}`, ""), nil)
 			} else {
-				call.Return("", errors.New("process disconnected"))
+				call.Return(directoryResponse(t, "", "process disconnected"), nil)
 			}
 			creates := 0
 			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.create", mock.Anything).
@@ -65,7 +74,7 @@ func TestConnectDirectoryUsesOwningShellNotForegroundCommandCwd(t *testing.T) {
 		Ancestors:  []map[string]string{{"name": "zsh", "cwd": "/owning-shell"}},
 	})
 	require.NoError(t, err)
-	directoryInventory(t, sh, "").Return(string(data), nil)
+	directoryInventory(t, sh, "").Return(directoryResponse(t, string(data), ""), nil)
 	calls := 0
 	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.create", mock.Anything).
 		RunAndReturn(func(_ string, _ ...string) (string, error) {
@@ -93,7 +102,7 @@ func TestConnectDirectoryRefusesUnknownOwningShell(t *testing.T) {
 		Child:      map[string]string{"name": "elvish", "cwd": target},
 	})
 	require.NoError(t, err)
-	directoryInventory(t, sh, "").Return(string(data), nil)
+	directoryInventory(t, sh, "").Return(directoryResponse(t, string(data), ""), nil)
 	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.create", mock.Anything).
 		Return("", errors.New("unexpected creation")).Maybe()
 
@@ -144,12 +153,14 @@ func TestConnectDirectoryCreatesOnceAndRegistrySurvivesShellCwdChange(t *testing
 			sh := shell.NewMockShell(t)
 			created, creates := false, 0
 			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "server.status", "{}").Return(`{"instance_id":"run-1","host_id":"host:local"}`, nil)
-			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.list", "{}").
+			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "do", "--all", "-e", mock.Anything).
 				RunAndReturn(func(_ string, _ ...string) (string, error) {
 					if created {
-						return `{"sessions":[{"session_id":"session:2","label":"created"}]}`, nil
+						return `{"status":{"instance_id":"run-1","host_id":"host:local"},"list":{"sessions":[{"session_id":"session:2","label":"created"}]},
+							"views":{"session:2":{"revision":1,"session_id":"session:2","windows":[{"window_id":"window:2","layers":[{"blocks":[{"block_id":"block:2","creator_name":"com.superlogical.terminal","host_id":"host:local"}]}]}]}},
+							"processes":{"block:2":{"data":{"last_exit":null,"foreground":{"name":"zsh","cwd":"/changed"}}}}}`, nil
 					}
-					return `{"sessions":[]}`, nil
+					return `{"status":{"instance_id":"run-1","host_id":"host:local"},"list":{"sessions":[]}}`, nil
 				})
 			sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.create", mock.Anything).
 				RunAndReturn(func(_ string, args ...string) (string, error) {
@@ -179,10 +190,6 @@ func TestConnectDirectoryCreatesOnceAndRegistrySurvivesShellCwdChange(t *testing
 					return `{"session_id":"session:2"}`, nil
 				}).Once()
 			if !uncertain {
-				sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.view", `{"session_id":"session:2"}`).
-					Return(`{"revision":1,"session_id":"session:2","active_window_id":"window:2","windows":[{"window_id":"window:2","focused_block_id":"block:2","layers":[{"blocks":[{"block_id":"block:2","creator_name":"com.superlogical.terminal","host_id":"host:local"}]}]}]}`, nil)
-				sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "block.method", `{"session_id":"session:2","block_id":"block:2","method":"process"}`).
-					Return(`{"last_exit":null,"foreground":{"name":"zsh","cwd":"/changed"}}`, nil)
 				sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "-C", "client:origin", "do", "session.select", "session_id=session:2").Return("", nil).Twice()
 			}
 			backend := NewBackend(sh, "rex-test", testServer, "client:origin")
@@ -205,7 +212,8 @@ func TestConnectDirectoryDiscardsFailedStartupInsteadOfRegisteringHome(t *testin
 	sh := shell.NewMockShell(t)
 	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "server.status", "{}").
 		Return(`{"instance_id":"run-1","host_id":"host:local"}`, nil)
-	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.list", "{}").Return(`{"sessions":[]}`, nil)
+	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "do", "--all", "-e", mock.Anything).
+		Return(`{"status":{"instance_id":"run-1","host_id":"host:local"},"list":{"sessions":[]}}`, nil)
 	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "session.create", mock.Anything).
 		RunAndReturn(func(_ string, args ...string) (string, error) {
 			var payload struct {
