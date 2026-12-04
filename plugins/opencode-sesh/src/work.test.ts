@@ -109,3 +109,61 @@ test("cancellation after a non-cooperative loader cannot return a settled result
   f.source.active = async () => { controller.abort(); return [] }
   await expect(observeWork("displayed", f.source, controller.signal)).rejects.toThrow()
 })
+
+test("settled historical siblings fit the observation deadline with bounded inventory requests", async () => {
+  const f = fixture()
+  const children = Array.from({ length: 45 }, (_, i) => `child-${i}`)
+  let inflight = 0, peak = 0, listed = 0, reports = 0
+  async function request(signal: AbortSignal) {
+    inflight++
+    peak = Math.max(peak, inflight)
+    try {
+      await Bun.sleep(35)
+      signal.throwIfAborted()
+    } finally {
+      inflight--
+    }
+  }
+  f.source.children = async (id, _cursor, signal) => {
+    await request(signal)
+    listed++
+    return { ids: id === "displayed" ? children : [] }
+  }
+  f.source.subagentReportsPending = async (_id, signal) => {
+    await request(signal)
+    reports++
+    return false
+  }
+  f.source.active = async () => {
+    expect(listed).toBe(46)
+    expect(reports).toBe(46)
+    expect(inflight).toBe(0)
+    return []
+  }
+  expect(await observeWork("displayed", f.source, AbortSignal.timeout(3000))).toBe(false)
+  expect(peak).toBeGreaterThan(1)
+  expect(peak).toBeLessThanOrEqual(8)
+})
+
+test("aborted child inventory starts no more pages or report requests", async () => {
+  const f = fixture()
+  const controller = new AbortController()
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const requests: string[] = []
+  f.source.children = async (id, cursor) => {
+    if (id === "displayed") return { ids: Array.from({ length: 20 }, (_, i) => `child-${i}`) }
+    requests.push(`${id}:${cursor ?? "first"}`)
+    started.resolve()
+    await release.promise
+    return { ids: [], next: "next" }
+  }
+  f.source.subagentReportsPending = async () => { throw new Error("reports must not start after abort") }
+  const result = observeWork("displayed", f.source, controller.signal)
+  await started.promise
+  controller.abort()
+  release.resolve()
+  await expect(result).rejects.toThrow()
+  expect(requests.length).toBeLessThanOrEqual(8)
+  expect(requests.every(request => request.endsWith(":first"))).toBe(true)
+})
