@@ -188,6 +188,110 @@ func TestTreeSearchPreservesOriginalOrderForEqualScores(t *testing.T) {
 	require.Equal(t, rows, filterTreeRows(rows, "proj"))
 }
 
+func TestTreeSearchRanksLiteralTitleBeforeLiveScatteredMatches(t *testing.T) {
+	for _, options := range []TreeOptions{
+		{Label: "Tmux", LiveSourceLabel: "tmux"},
+		{Label: "Rex", LiveSourceLabel: "rex", FindOnly: true},
+	} {
+		for _, query := range []string{"aadp", "AADP"} {
+			t.Run(options.Label+"/"+query, func(t *testing.T) {
+				data := TreeData{Statuses: map[string]agentstatus.Snapshot{}}
+				for _, row := range []struct{ name, title, directory string }{
+					{"zp4 can-2117", "PR #404951 addressing new comments", "/Users/amy.paslak/workspace/zenpayroll4"},
+					{"fs can-2121", "CAN-2121 investigation and options", "/Users/amy.paslak/workspace/full-stack/zenpayroll"},
+					{"fs2 can-2133", "aadp fresh eyes", "/Users/amy.paslak/workspace/full-stack2/zenpayroll"},
+					{"zp6 refactoring rails class", "payroll_rails.rb refactoring and payment rail logic", "/Users/amy.paslak/workspace/zenpayroll6"},
+				} {
+					data.Topology.Sessions = append(data.Topology.Sessions, tmux.TreeSession{
+						ID: row.name, Name: row.name,
+						Windows: []tmux.TreeWindow{{ID: "window", Panes: []tmux.TreePane{{ID: row.name, Command: "opencode"}}}},
+					})
+					data.Statuses[row.name] = agentstatus.Snapshot{
+						Title: row.title, Directory: row.directory,
+						Status: agentstatus.Finished{Execution: "1", Read: true},
+					}
+				}
+				m := NewTreeModelWithOptions(nil, query, options)
+				m.accept(data)
+				require.Len(t, m.rows, 4, "cross-field fuzzy matches remain available")
+				require.Equal(t, "fs2 can-2133: aadp fresh eyes", m.rows[0].label)
+			})
+		}
+	}
+}
+
+func TestTreeSearchScoresConversationIndependentlyOfSessionPrefix(t *testing.T) {
+	data := treeFixture()
+	data.Topology.Sessions = []tmux.TreeSession{
+		{ID: "$1", Name: "xyz", Windows: []tmux.TreeWindow{{ID: "@1", Panes: []tmux.TreePane{{ID: "%1"}}}}},
+		{ID: "$2", Name: "can-2133", Windows: []tmux.TreeWindow{{ID: "@2", Panes: []tmux.TreePane{{ID: "%2"}}}}},
+	}
+	data.Statuses = map[string]agentstatus.Snapshot{
+		"%1": {Title: "aadp fresh eyes", Directory: "/repo", Status: agentstatus.Idle{}},
+		"%2": {Title: "aadp fresh eyes", Directory: "/repo", Status: agentstatus.Idle{}},
+	}
+	m := NewTreeModel(nil, "aaf")
+	m.accept(data)
+	require.Len(t, m.rows, 2)
+	require.Equal(t, "xyz: aadp fresh eyes", m.rows[0].label,
+		"equally good title matches retain their original order despite incidental session-name letters")
+}
+
+func TestTreeSearchLiteralFieldsOutrankFuzzyWordBoundaries(t *testing.T) {
+	for _, field := range []string{"session", "title", "directory"} {
+		t.Run(field, func(t *testing.T) {
+			data := treeFixture()
+			data.Topology.Sessions = []tmux.TreeSession{
+				{ID: "$1", Name: "a/b/c"},
+				{ID: "$2", Name: "xyz", Windows: []tmux.TreeWindow{{ID: "@2", Panes: []tmux.TreePane{{ID: "%2"}}}}},
+			}
+			snapshot := agentstatus.Snapshot{Title: "xyz", Directory: "/repo", Status: agentstatus.Idle{}}
+			switch field {
+			case "session":
+				data.Topology.Sessions[1].Name = "prefixabc"
+			case "title":
+				snapshot.Title = "prefixabc"
+			case "directory":
+				snapshot.Directory = "/prefixabc"
+			}
+			data.Statuses = map[string]agentstatus.Snapshot{"%2": snapshot}
+			m := NewTreeModel(nil, "abc")
+			m.accept(data)
+			require.Len(t, m.rows, 2)
+			require.Equal(t, "$2/@2/%2", m.rows[0].key)
+		})
+	}
+}
+
+func TestTreeSearchCrossFieldFallbackTrailsIndividualFieldMatches(t *testing.T) {
+	rows := []treeRow{
+		{key: "fallback", label: "a", agent: &agentRow{directory: "/b/c", status: agentstatus.Idle{}}},
+		{key: "field", label: "zaXXbXXc"},
+		{key: "unrelated", label: "xyz"},
+	}
+	filtered := filterTreeRows(rows, "abc")
+	require.Len(t, filtered, 2)
+	require.Equal(t, "field", filtered[0].key)
+	require.Equal(t, "fallback", filtered[1].key)
+}
+
+func TestTreeSearchLiteralMatchingUsesUnicodeCaseFolding(t *testing.T) {
+	for _, tc := range []struct{ query, literal, scattered string }{
+		{"ος", "ΟΣ", "ο/ς"},
+		{"oſ", "OS", "o/ſ"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			rows := []treeRow{
+				{key: "scattered", label: tc.scattered},
+				{key: "literal", label: tc.literal},
+			}
+			filtered := filterTreeRows(rows, tc.query)
+			require.Len(t, filtered, 2)
+			require.Equal(t, "literal", filtered[0].key)
+		})
+	}
+}
+
 func TestTreeAgentStatusOrderPreservesOrderWithinGroups(t *testing.T) {
 	for _, query := range []string{"", "work"} {
 		t.Run("query="+query, func(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/joshmedeski/sesh/v2/agentstatus"
@@ -20,9 +21,12 @@ type agentRow struct {
 
 type treeRow struct {
 	key, label string
-	selection  TreeSelection
-	agent      *agentRow
-	editor     *sessiontree.Editor
+	// fields separates session names and conversation titles for search scoring.
+	// Rows without explicit fields search their label.
+	fields    []string
+	selection TreeSelection
+	agent     *agentRow
+	editor    *sessiontree.Editor
 }
 
 // buildNeovimRows lists editors independently of agent/session suppression.
@@ -83,6 +87,7 @@ func buildTreeRows(data TreeData) []treeRow {
 				rows = append(rows, treeRow{
 					key:       session.ID + "/" + window.ID + "/" + pane.ID,
 					label:     safeTreeText(session.Name) + ": " + safeTreeText(title),
+					fields:    []string{safeTreeText(session.Name), safeTreeText(title)},
 					selection: TreeLiveSelection{Target: sessiontree.PaneTarget{Session: session.ID, Window: window.ID, Pane: pane.ID}},
 					agent:     &agentRow{status: status.Status, directory: safeTreeText(directory)},
 				})
@@ -137,28 +142,100 @@ func sessionHasOpenCode(session sessiontree.Session, statuses map[string]agentst
 	return false
 }
 
+// treeMatchTier favors literal field matches, then fuzzy field matches, before
+// falling back to letters spread across the combined display metadata.
+type treeMatchTier uint8
+
+const (
+	treeLiteralMatch treeMatchTier = iota
+	treeFuzzyMatch
+	treeCombinedMatch
+)
+
+// containsFold finds a contiguous rune sequence using the fuzzy matcher's
+// Unicode simple case folding, including equivalent runes with different sizes.
+func containsFold(text, query string) bool {
+	end := 0
+	for range query {
+		if end == len(text) {
+			return false
+		}
+		_, size := utf8.DecodeRuneInString(text[end:])
+		end += size
+	}
+	for start := range text {
+		if strings.EqualFold(text[start:end], query) {
+			return true
+		}
+		if end == len(text) {
+			break
+		}
+		_, size := utf8.DecodeRuneInString(text[end:])
+		end += size
+	}
+	return query == ""
+}
+
 func filterTreeRows(rows []treeRow, query string) []treeRow {
 	if query == "" {
 		return rows
 	}
-	labels := make([]string, len(rows))
+	var labels []string
+	var candidates []struct {
+		row  int
+		tier treeMatchTier
+	}
+	add := func(label string, row int, tier treeMatchTier) {
+		labels = append(labels, label)
+		candidates = append(candidates, struct {
+			row  int
+			tier treeMatchTier
+		}{row: row, tier: tier})
+	}
 	for i, row := range rows {
-		labels[i] = row.label
+		fields := make([]string, 0, 6)
+		if len(row.fields) == 0 {
+			fields = append(fields, row.label)
+		} else {
+			fields = append(fields, row.fields...)
+		}
+		combined := row.label
 		if row.editor != nil {
-			labels[i] += " " + row.editor.Directory
+			fields = append(fields, row.editor.Directory)
+			combined += " " + row.editor.Directory
 		}
 		if row.agent != nil {
 			indicator, _ := agentIndicator(row.agent.status)
-			labels[i] += " " + row.agent.directory + " " + indicator
+			fields = append(fields, row.agent.directory, indicator)
+			combined += " " + row.agent.directory + " " + indicator
 			if row.agent.status != nil {
-				labels[i] += " " + row.agent.status.Label()
+				fields = append(fields, row.agent.status.Label())
+				combined += " " + row.agent.status.Label()
 			}
+		}
+		for _, field := range fields {
+			tier := treeFuzzyMatch
+			if containsFold(field, query) {
+				tier = treeLiteralMatch
+			}
+			add(field, i, tier)
+		}
+		if len(fields) > 1 {
+			add(combined, i, treeCombinedMatch)
 		}
 	}
 	matches := rankMatches(fuzzy.FindNoSort(query, labels))
-	filtered := make([]treeRow, 0, len(matches))
+	sort.SliceStable(matches, func(i, j int) bool {
+		return candidates[matches[i].Index].tier < candidates[matches[j].Index].tier
+	})
+	filtered := make([]treeRow, 0, min(len(rows), len(matches)))
+	seen := make([]bool, len(rows))
 	for _, match := range matches {
-		filtered = append(filtered, rows[match.Index])
+		index := candidates[match.Index].row
+		if !seen[index] {
+			filtered = append(filtered, rows[index])
+			seen[index] = true
+		}
 	}
 	return filtered
 }
