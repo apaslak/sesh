@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { visibleRexView } from "./rex"
 import { createTerminalBridge } from "./terminal"
 
@@ -50,4 +53,56 @@ test("Rex identity mismatch fails instead of publishing another pane's conversat
   await expect(createTerminalBridge({
     REX_BLOCK: "block:1234", REX_SERVER: "unix:///rex.sock", SESH_REX_BINARY: "/rex-test",
   }, async () => JSON.stringify({ instance_id: "run-1", block_id: "block:other", session_id: "session:1" }))).rejects.toThrow()
+})
+
+test.each([
+  { scenario: "visible", error: "" },
+  { scenario: "restart", error: "Rex server restarted" },
+  { scenario: "identity failure", error: "identity disconnected" },
+  { scenario: "inspection failure", error: "inspection disconnected" },
+])("focused Rex bridge: $scenario", async ({ scenario, error }) => {
+  const directory = await mkdtemp(join(tmpdir(), "sesh-rex-test-"))
+  const previous = process.env.XDG_STATE_HOME
+  process.env.XDG_STATE_HOME = directory
+  try {
+    const calls: string[][] = []
+    const signal = new AbortController().signal
+    let identities = 0
+    const bridge = await createTerminalBridge({
+      REX_BLOCK: "block:1", REX_SERVER: "unix:///rex-test.sock", SESH_REX_BINARY: "/rex-test",
+    }, async (args, requestSignal) => {
+      calls.push(args)
+      if (args[3] === "whoami") {
+        identities++
+        if (identities > 1) {
+          expect(requestSignal).toBe(signal)
+          if (scenario === "identity failure") throw new Error("identity disconnected")
+        }
+        return JSON.stringify({
+          instance_id: identities > 1 && scenario === "restart" ? "run-2" : "run-1",
+          block_id: "block:1", session_id: identities > 1 ? "session:2" : "session:1",
+        })
+      }
+      expect(args).toEqual(["/rex-test", "-S", "unix:///rex-test.sock", "session", "inspect", "session:2", "--json"])
+      expect(requestSignal).toBe(signal)
+      if (scenario === "inspection failure") throw new Error("inspection disconnected")
+      return JSON.stringify(view)
+    })
+    if (!bridge) throw new Error("Rex bridge unavailable")
+    const visibility = bridge.visible(true, signal)
+    if (scenario === "visible") await expect(visibility).resolves.toBe(true)
+    else await expect(visibility).rejects.toThrow(error)
+    const expected = [
+      ["/rex-test", "-S", "unix:///rex-test.sock", "whoami", "--json"],
+      ["/rex-test", "-S", "unix:///rex-test.sock", "whoami", "--json"],
+    ]
+    if (scenario === "visible" || scenario === "inspection failure") {
+      expected.push(["/rex-test", "-S", "unix:///rex-test.sock", "session", "inspect", "session:2", "--json"])
+    }
+    expect(calls).toEqual(expected)
+  } finally {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME
+    else process.env.XDG_STATE_HOME = previous
+    await rm(directory, { recursive: true })
+  }
 })
