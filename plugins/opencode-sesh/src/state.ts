@@ -8,7 +8,7 @@ export type Status =
 type Execution = Exclude<Status, { kind: "attention" }> | { kind: "failed"; execution: string }
 export type ConversationState = { execution: Execution; visible: boolean; attention: string | undefined }
 export type StatusInput =
-  | { type: "start" | "success" | "failure" | "interrupt"; execution: string }
+  | { type: "start"; execution: string }
   | { type: "visible"; visible: boolean }
   | { type: "attention"; reason: string | undefined }
 
@@ -16,7 +16,7 @@ export function initialState(): ConversationState {
   return { execution: { kind: "idle" }, visible: false, attention: undefined }
 }
 
-/** Reduces only events belonging to this conversation, ignoring old executions. */
+/** Applies conversation-local visibility, attention, and observed execution starts. */
 export function reduce(state: ConversationState, input: StatusInput): ConversationState {
   if (input.type === "visible") {
     const execution = state.execution.kind === "finished" && input.visible
@@ -24,13 +24,7 @@ export function reduce(state: ConversationState, input: StatusInput): Conversati
     return { ...state, execution, visible: input.visible }
   }
   if (input.type === "attention") return { ...state, attention: input.reason }
-  if (input.type === "start") return { ...state, execution: { kind: "working", execution: input.execution } }
-  if (state.execution.kind !== "working" || state.execution.execution !== input.execution) return state
-  switch (input.type) {
-    case "success": return { ...state, execution: { kind: "finished", execution: input.execution, read: state.visible } }
-    case "failure": return { ...state, execution: { kind: "failed", execution: input.execution } }
-    case "interrupt": return { ...state, execution: { kind: "idle" } }
-  }
+  return { ...state, execution: { kind: "working", execution: input.execution } }
 }
 
 export function status(state: ConversationState): Status {
