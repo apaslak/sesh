@@ -131,6 +131,6 @@ func runRexPicker(cmd *cobra.Command, base *BaseDeps) error {
 			return fmt.Errorf("unknown Rex selection")
 		}
 	}
-	_, _, err = picker.PickTreeWithOptions(fetch, query, picker.TreeOptions{Label: "Rex", LiveSourceLabel: "rex", FindOnly: true, Open: open})
-	return err
+	_, selected, err := picker.PickTreeWithOptions(fetch, query, picker.TreeOptions{Label: "Rex", LiveSourceLabel: "rex", FindOnly: true, Open: open})
+	return backend.FinishPicker(origin, selected, err)
 }

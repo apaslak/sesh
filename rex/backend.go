@@ -170,6 +170,21 @@ func owningShellDirectory(process processResult) (string, bool) {
 	return path, found
 }
 
+// FinishPicker restores the originating pane on cancellation, never after navigation.
+func (b *Backend) FinishPicker(origin string, selected bool, pickerErr error) error {
+	if selected {
+		return pickerErr
+	}
+	if !strings.HasPrefix(origin, "block:") {
+		return errors.Join(pickerErr, fmt.Errorf("missing originating Rex pane"))
+	}
+	_, err := b.sh.CmdCapture(b.bin, "-S", b.server, "focus", "-s", origin, origin)
+	if err != nil {
+		return errors.Join(pickerErr, fmt.Errorf("restore originating Rex pane: %w", err))
+	}
+	return pickerErr
+}
+
 // Focus validates a stable target before asking only the originating app to navigate.
 func (b *Backend) Focus(target sessiontree.Target) error {
 	return b.focus(target, nil)

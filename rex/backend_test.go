@@ -17,6 +17,30 @@ import (
 
 const testServer = "unix:///test/rex.sock"
 
+func TestFinishPickerRestoresOriginOnlyWithoutSelection(t *testing.T) {
+	for _, selected := range []bool{false, true} {
+		t.Run(fmt.Sprint(selected), func(t *testing.T) {
+			sh := shell.NewMockShell(t)
+			if !selected {
+				sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "focus", "-s", "block:origin", "block:origin").
+					Return("", nil).Once()
+			}
+			require.NoError(t, NewBackend(sh, "rex-test", testServer, "client:origin").
+				FinishPicker("block:origin", selected, nil))
+		})
+	}
+}
+
+func TestFinishPickerPreservesPickerAndRestoreErrors(t *testing.T) {
+	sh := shell.NewMockShell(t)
+	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "focus", "-s", "block:origin", "block:origin").
+		Return("", errors.New("origin closed")).Once()
+	err := NewBackend(sh, "rex-test", testServer, "client:origin").
+		FinishPicker("block:origin", false, errors.New("picker failed"))
+	require.ErrorContains(t, err, "origin closed")
+	require.ErrorContains(t, err, "picker failed")
+}
+
 func snapshotExpectations(t *testing.T, sh *shell.MockShell) {
 	t.Helper()
 	sh.EXPECT().CmdCapture("rex-test", "-S", testServer, "api", "call", "server.status", "{}").
