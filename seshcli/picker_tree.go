@@ -15,6 +15,11 @@ import (
 )
 
 func runTreePicker(cmd *cobra.Command, deps *Deps) error {
+	return runTreePickerWith(cmd, deps, picker.PickTreeWithOptions)
+}
+
+// runTreePickerWith keeps terminal interaction injectable without replacing navigation.
+func runTreePickerWith(cmd *cobra.Command, deps *Deps, pick func(picker.TreeFetchFunc, string, picker.TreeOptions) (picker.TreeSelection, bool, error)) error {
 	if !deps.Tmux.IsAttached() {
 		return fmt.Errorf("tree picker requires tmux")
 	}
@@ -35,19 +40,19 @@ func runTreePicker(cmd *cobra.Command, deps *Deps) error {
 	}
 	client := deps.Tmux.ResolveClient()
 	query, _ := cmd.Flags().GetString("query")
-	selection, picked, err := picker.PickTree(treeFetch(deps, backend, reader), query)
-	if err != nil || !picked {
-		return err
+	open := func(selection picker.TreeSelection) error {
+		switch selection := selection.(type) {
+		case picker.TreeTmuxSelection:
+			return backend.Focus(client, selection.Target)
+		case picker.TreeNameSelection:
+			_, err := deps.Connector.Connect(selection.Name, model.ConnectOpts{})
+			return err
+		default:
+			return fmt.Errorf("unknown tree selection")
+		}
 	}
-	switch selection := selection.(type) {
-	case picker.TreeTmuxSelection:
-		return backend.Focus(client, selection.Target)
-	case picker.TreeNameSelection:
-		_, err := deps.Connector.Connect(selection.Name, model.ConnectOpts{})
-		return err
-	default:
-		return fmt.Errorf("unknown tree selection")
-	}
+	_, _, err = pick(treeFetch(deps, backend, reader), query, picker.TreeOptions{Label: "Tmux", LiveSourceLabel: "tmux", Open: open})
+	return err
 }
 
 func treeFetch(deps *Deps, backend *tmux.TreeBackend, reader *agentstatus.Reader) picker.TreeFetchFunc {
